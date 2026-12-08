@@ -13,7 +13,8 @@ function requireSchema(ok, detail = 'respuesta incompatible') {
 }
 
 export function getLootConfig(env = process.env) {
-  if (!env.WOWAUDIT_API_KEY && !env.WOWAUDIT_LOOT_CHANNEL_ID) return null;
+  // The API key can also be used independently for daily raid alerts.
+  if (!env.WOWAUDIT_LOOT_CHANNEL_ID) return null;
   if (!env.WOWAUDIT_API_KEY?.trim() || !/^\d{17,20}$/.test(env.WOWAUDIT_LOOT_CHANNEL_ID || '')) {
     throw new WoWAuditError('Configura WOWAUDIT_API_KEY y WOWAUDIT_LOOT_CHANNEL_ID.');
   }

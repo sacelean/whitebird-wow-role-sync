@@ -119,6 +119,14 @@ npm start
 
 Mantén `data/` y `.env` en el servidor y fuera de Git. Este proyecto puede desplegarse y reiniciarse sin afectar al bot de la ruleta.
 
+## Alerta diaria de confirmados WoWAudit
+
+Con `WOWAUDIT_API_KEY` y `OFFICER_REPORT_CHANNEL_ID` configurados, el bot consulta los eventos de hoy y publica una alerta por cada evento con **menos de 20 confirmados**. Se ejecuta una vez al día junto a los calderos: `WOW_SYNC_HOUR` (por defecto 4) y `WOW_SYNC_TIMEZONE` (por defecto `Europe/Madrid`). No necesita canal de loot ni comandos nuevos. Requiere reiniciar/reconstruir el bot tras actualizar el código.
+
+Se utiliza `present_size` de `GET /v1/raids`, no el total del roster ni los seleccionados para bosses. La fecha es la del evento en WoWAudit, comparada con el día local de la zona configurada. Incluye eventos Planned y Locked, también opcionales; excluye cancelados. Con 20 o más o sin evento no envía nada. La alerta indica evento, hora, confirmados y cuántos faltan para 20, sin menciones. No agrupa personajes alternativos en personas.
+
+Los fallos de API o respuestas incompatibles se registran en los logs y no se interpretan como cero confirmados; tampoco interrumpen la sincronización ni los calderos. No se repite la comprobación durante el día ni se recupera una ejecución si el bot estaba apagado a esa hora, siguiendo el programador diario existente.
+
 ## Informe semanal de loot de WoWAudit
 
 Integración opcional: miércoles a las **20:00 Europe/Madrid**, con cambios de horario de verano/invierno. No requiere cron ni otra automatización. Configura en `.env`:
@@ -130,7 +138,7 @@ WOWAUDIT_LOOT_WINDOW_DAYS=
 WOWAUDIT_LOOT_CATEGORIES=BIS,Mejora de stats,set 4p Catalizar
 ```
 
-La clave selecciona el equipo de WoWAudit. Guarda `.env` solo en el servidor (`chmod 600 .env`); nunca en Git ni en la imagen. El bot necesita Ver canal y Enviar mensajes en el destino. Ambos campos vacíos desactivan la integración; una configuración parcial o inválida la desactiva con un error de configuración, sin detener la sincronización Blizzard.
+La clave selecciona el equipo de WoWAudit. Guarda `.env` solo en el servidor (`chmod 600 .env`); nunca en Git ni en la imagen. El bot necesita Ver canal y Enviar mensajes en el destino. Sin `WOWAUDIT_LOOT_CHANNEL_ID` el informe semanal queda desactivado y la clave puede utilizarse solo para alertas diarias. Si se configura el canal de loot sin clave válida, se registra un error sin detener la sincronización Blizzard.
 
 **Contrato verificado el 13-10-2026:** [API oficial](https://wowaudit.com/api), Swagger integrado en su aplicación web. `GET /v1/period` devuelve `current_season.keystone_season_id` (no usar `current_season.id`). `GET /v1/characters` devuelve un array del roster. `GET /v1/loot_history/{id}` devuelve `history_items`; el destinatario es `character_id`, no `awarded_by_character_id` ni `awarded_by_name`. Autenticación mediante `Authorization: Bearer ...`. La documentación describe el historial completo de temporada, sin paginación ni filtros por fecha; el filtro temporal se aplica localmente. `test/fixtures/wowaudit.json` contiene ejemplos oficiales, no datos de Whitebird.
 

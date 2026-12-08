@@ -35,7 +35,8 @@ test('Madrid Wednesday at 20:00 across DST, not host timezone',()=>{
 });
 test('optional config validates before requests',()=>{
  assert.equal(getLootConfig({}),null);
- assert.throws(()=>getLootConfig({WOWAUDIT_API_KEY:'secret'}));
+ assert.equal(getLootConfig({WOWAUDIT_API_KEY:'secret'}),null);
+ assert.throws(()=>getLootConfig({WOWAUDIT_LOOT_CHANNEL_ID:'123456789012345678'}));
  assert.throws(()=>getLootConfig({WOWAUDIT_API_KEY:'secret',WOWAUDIT_LOOT_CHANNEL_ID:'123456789012345678',WOWAUDIT_LOOT_WINDOW_DAYS:'0'}));
 });
 test('verified paths, keystone season, Bearer header and window',async()=>{

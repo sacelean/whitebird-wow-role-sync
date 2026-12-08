@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { startLootScheduler } from './loot-scheduler.js';
+import { sendDailyRaidAlerts } from './raid-alerts.js';
 import { getLootConfig, fetchLootReport, lootErrorMessage } from './wowaudit.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -446,6 +447,11 @@ function scheduleDailySync(readyClient, hour, timeZone) {
     let cauldronError = null;
     try {
       const guild = await readyClient.guilds.fetch(guildId);
+      try {
+        await sendDailyRaidAlerts(guild, {
+          apiKey: process.env.WOWAUDIT_API_KEY, channelId: officerReportChannelId, timeZone
+        });
+      } catch (error) { console.error('Falló la alerta diaria de confirmados WoWAudit:', error.message); }
       try {
         syncReport = await runSync(guild);
         console.log(`Sync WoW ${guildId}: ${syncReport.synced} vinculaciones procesadas; ${syncReport.skipped.length} omitidas.`);
