@@ -1,3 +1,6 @@
+import { combatRole, fetchCombatRoster, findAuditCharacter, resolveCombatRoles } from './combat-roles.js';
+import { getRaiderPromotion } from './raider-promotion.js';
+
 const region = (process.env.WOW_REGION || '').trim().toLowerCase();
 const locale = (process.env.WOW_LOCALE || '').trim();
 const clientId = process.env.BLIZZARD_CLIENT_ID;
@@ -24,15 +27,24 @@ export function getWowConfig() {
   if (!['us', 'eu', 'kr', 'tw'].includes(region)) throw new Error('WOW_REGION debe ser us, eu, kr o tw.');
   const rankRoles = parseRoleMap('WOW_RANK_ROLE_IDS');
   const professionRoles = parseRoleMap('WOW_PROFESSION_ROLE_IDS');
+  const rosterRoleId = (process.env.WOW_ROSTER_ROLE_ID || '').trim();
+  const rosterMinRankRaw = (process.env.WOW_ROSTER_MIN_RANK ?? '4').trim();
+  if (!/^\d+$/.test(rosterMinRankRaw) || !Number.isSafeInteger(Number(rosterMinRankRaw))) {
+    throw new Error('WOW_ROSTER_MIN_RANK debe ser un entero no negativo (0 es Guild Master).');
+  }
+  const rosterMinRank = Number(rosterMinRankRaw);
+  if (rosterRoleId && !/^\d{15,22}$/.test(rosterRoleId)) throw new Error('WOW_ROSTER_ROLE_ID no parece un ID de rol de Discord.');
   if (!/^\d{15,22}$/.test(defaultRankRoleId)) throw new Error('WOW_DEFAULT_RANK_ROLE_ID no parece un ID de rol de Discord.');
-  const ids = [...Object.values(rankRoles), ...Object.values(professionRoles), defaultRankRoleId];
-  if (new Set(ids).size !== ids.length) throw new Error('Un mismo ID de rol no puede repetirse entre los rangos, profesiones y el rol por defecto.');
+  const ids = [...Object.values(rankRoles), ...Object.values(professionRoles), defaultRankRoleId, ...(rosterRoleId ? [rosterRoleId] : [])];
+  if (new Set(ids).size !== ids.length) throw new Error('Un mismo ID de rol no puede repetirse entre los rangos, profesiones, roster y el rol por defecto.');
   return {
     region,
     locale,
     rankRoles,
     professionRoles,
-    defaultRankRoleId
+    defaultRankRoleId,
+    rosterRoleId,
+    rosterMinRank
   };
 }
 
@@ -70,6 +82,22 @@ export async function fetchGuildRoster() {
   return blizzardGet(`/data/wow/guild/${encodeURIComponent(realmSlug)}/${encodeURIComponent(guildSlug)}/roster`, 'profile', config.region);
 }
 
+async function characterStillInGuild(name, realm, selectedRegion) {
+  const profile = await blizzardGet(`/profile/wow/character/${encodeURIComponent(realm.toLowerCase())}/${encodeURIComponent(name.toLowerCase())}`, 'profile', selectedRegion);
+  if (normalize(profile?.name) !== normalize(name) || normalize(profile?.realm?.slug) !== normalize(realm)) {
+    throw new Error('el perfil no identifica al personaje vinculado');
+  }
+  // A successful character profile without a guild means the character is guildless.
+  if (profile.guild === undefined) return false;
+  const href = profile.guild?.key?.href;
+  if (!href) throw new Error('el perfil contiene datos de hermandad incompletos');
+  const url = new URL(href);
+  if (url.hostname !== `${selectedRegion}.api.blizzard.com` || !/^\/data\/wow\/guild\/[^/]+\/[^/]+$/.test(url.pathname)) {
+    throw new Error('el perfil contiene una referencia de hermandad no válida');
+  }
+  return decodeURIComponent(url.pathname).toLowerCase() === `/data/wow/guild/${realmSlug}/${guildSlug}`;
+}
+
 async function fetchCharacterProfessions(name, realm, selectedRegion) {
   // Blizzard's profile endpoints require the character name in lowercase.
   return blizzardGet(`/profile/wow/character/${encodeURIComponent(realm.toLowerCase())}/${encodeURIComponent(name.toLowerCase())}/professions`, 'profile', selectedRegion);
@@ -77,11 +105,6 @@ async function fetchCharacterProfessions(name, realm, selectedRegion) {
 
 // Character accents are significant in WoW names: Agô and Agó must not resolve to the same character.
 const normalize = (value) => String(value || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const normalizeIgnoringAccents = (value) => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-
-function differsOnlyByAccents(left, right) {
-  return normalize(left) !== normalize(right) && normalizeIgnoringAccents(left) === normalizeIgnoringAccents(right);
-}
 
 function findRosterEntry(roster, name, realm) {
   const targetName = normalize(name);
@@ -89,44 +112,6 @@ function findRosterEntry(roster, name, realm) {
   return (roster.members || []).find(({ character }) =>
     normalize(character?.name) === targetName && normalize(character?.realm?.slug) === targetRealm
   ) || null;
-}
-
-function similarity(left, right) {
-  if (!left || !right) return 0;
-  if (left === right) return 1;
-  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let row = 1; row <= left.length; row += 1) {
-    let diagonal = previous[0];
-    previous[0] = row;
-    for (let column = 1; column <= right.length; column += 1) {
-      const old = previous[column];
-      previous[column] = Math.min(
-        previous[column] + 1,
-        previous[column - 1] + 1,
-        diagonal + (left[row - 1] === right[column - 1] ? 0 : 1)
-      );
-      diagonal = old;
-    }
-  }
-  return 1 - previous[right.length] / Math.max(left.length, right.length);
-}
-
-export function rankGuildRosterCandidates(roster, aliases) {
-  const names = aliases.map(normalize).filter(Boolean);
-  const byKey = new Map();
-  for (const entry of roster.members || []) {
-    const name = entry.character?.name;
-    const realm = entry.character?.realm?.slug;
-    if (!name || !realm) continue;
-    const key = `${normalize(name)}@${normalize(realm)}`;
-    const candidateNames = [normalize(name), normalize(`${name}${realm}`)];
-    const score = Math.max(0, ...names.flatMap((alias) => candidateNames.map((candidate) =>
-      differsOnlyByAccents(alias, candidate) ? 0 : similarity(alias, candidate)
-    )));
-    const previous = byKey.get(key);
-    if (!previous || score > previous.score) byKey.set(key, { name, realm, score });
-  }
-  return [...byKey.values()].sort((left, right) => right.score - left.score);
 }
 
 function roleIsManageable(role, botMember) {
@@ -152,11 +137,49 @@ function getChannelPrefix(member, guild, config) {
   return (roleId && guild.roles.cache.get(roleId)?.name) || 'raider';
 }
 
-async function renameRaiderChannel(guild, link, prefix, characterName, realmSlug, saveLink) {
-  const expectedName = getRaiderChannelName(prefix, characterName, realmSlug);
+async function getLinkedRaiderChannel(guild, link) {
   let channel = link.raider_channel_id ? guild.channels.cache.get(link.raider_channel_id) : null;
   if (!channel && link.raider_channel_id) channel = await guild.channels.fetch(link.raider_channel_id).catch(() => null);
-  if (channel?.type !== guildTextChannelType) channel = null;
+  return channel?.type === guildTextChannelType ? channel : null;
+}
+
+async function setRaiderChannelName(channel, expectedName, reason) {
+  if (channel.name === expectedName) return null;
+  const previousName = channel.name;
+  await channel.setName(expectedName, reason);
+  return previousName;
+}
+
+export async function announceRaiderMainChange(guild, previousLink, { name, realm }) {
+  if (!previousLink || (previousLink.character_name === name && previousLink.realm_slug === realm)) return '';
+  let channel;
+  let previousName;
+  let expectedName;
+  try {
+    channel = await getLinkedRaiderChannel(guild, previousLink);
+    if (!channel) return 'No se encontró un canal Raider asociado para renombrar y avisar.';
+    const member = await guild.members.fetch(previousLink.user_id);
+    const prefix = getChannelPrefix(member, guild, getWowConfig());
+    expectedName = getRaiderChannelName(prefix, name, realm);
+    previousName = await setRaiderChannelName(channel, expectedName, 'Cambio del personaje principal vinculado');
+  } catch (error) {
+    return `No se pudo renombrar el canal Raider: ${error.message}`;
+  }
+
+  const rename = previousName ? ` El canal pasa de **#${previousName}** a **#${expectedName}**.` : '';
+  const content = `Se ha cambiado el personaje principal vinculado de **${previousLink.character_name} · ${previousLink.realm_slug}** a **${name} · ${realm}**.${rename}`;
+  try {
+    await channel.send({ content, allowedMentions: { parse: [] } });
+    return `Cambio de main anunciado en <#${channel.id}>.`;
+  } catch (error) {
+    const status = previousName ? `Canal Raider renombrado a **#${expectedName}**.` : 'El canal Raider ya tenía el nombre correcto.';
+    return `${status} No se pudo publicar el aviso: ${error.message}`;
+  }
+}
+
+async function renameRaiderChannel(guild, link, prefix, characterName, realmSlug, saveLink) {
+  const expectedName = getRaiderChannelName(prefix, characterName, realmSlug);
+  let channel = await getLinkedRaiderChannel(guild, link);
   if (!channel) {
     const characterRealmSuffix = `-${cleanChannelName(characterName)}-${cleanChannelName(realmSlug)}`;
     channel = guild.channels.cache.find((item) => item.type === guildTextChannelType && item.name.endsWith(characterRealmSuffix));
@@ -166,12 +189,8 @@ async function renameRaiderChannel(guild, link, prefix, characterName, realmSlug
   if (saveLink && (link.raider_channel_id !== channel.id || link.character_name !== characterName || link.realm_slug !== realmSlug)) {
     saveLink(guild.id, link.user_id, characterName, realmSlug, channel.id);
   }
-  if (channel.name !== expectedName) {
-    const previousName = channel.name;
-    await channel.setName(expectedName, 'Sincronización de nombre del canal personal de Raider');
-    return { channel, previousName };
-  }
-  return { channel, previousName: null };
+  const previousName = await setRaiderChannelName(channel, expectedName, 'Sincronización de nombre del canal personal de Raider');
+  return { channel, previousName };
 }
 
 async function updateRaiderChannelName(guild, link, member, config, report, characterName, realmSlug, saveLink) {
@@ -186,6 +205,7 @@ async function updateRaiderChannelName(guild, link, member, config, report, char
     } else if (!result) {
       report.channelFailures.push(`${characterName}: no se encontró un canal Raider vinculado`);
     }
+    return result?.channel || null;
   } catch (error) {
     report.channelFailures.push(`${getRaiderChannelName(prefix, characterName, realmSlug)}: ${error.message}`);
   }
@@ -237,90 +257,49 @@ function validateManagedRoles(guild, botMember, managedIds) {
 function getManagedRoleSets(config) {
   const rankIds = new Set([...Object.values(config.rankRoles), config.defaultRankRoleId]);
   const professionIds = new Set(Object.values(config.professionRoles));
-  return { rankIds, professionIds, managedIds: new Set([...rankIds, ...professionIds]) };
+  const membershipIds = new Set([...rankIds, ...(config.rosterRoleId ? [config.rosterRoleId] : [])]);
+  return { rankIds, membershipIds, professionIds, managedIds: new Set([...membershipIds, ...professionIds]) };
 }
 
-export async function previewWowRoleSync(guild, linkedMembers) {
-  const config = getWowConfig();
-  const roster = await fetchGuildRoster();
-  const { rankIds, professionIds, managedIds } = getManagedRoleSets(config);
+async function getManagedCombatRoles(guild, botMember, managedIds, options) {
   await guild.roles.fetch();
-  const botMember = await guild.members.fetchMe();
-  validateManagedRoles(guild, botMember, managedIds);
-  try { await guild.channels.fetch(); } catch { /* Channel preview will report missing channels below. */ }
-
-  const items = [];
-  for (const link of linkedMembers) {
-    const entry = findRosterEntry(roster, link.character_name, link.realm_slug);
-    let member;
-    try { member = await guild.members.fetch(link.user_id); } catch {
-      items.push({
-        character: `${link.character_name} · ${link.realm_slug}`,
-        userId: link.user_id,
-        status: entry ? 'sin miembro en Discord; no se pueden cambiar roles' : 'fuera del roster y sin miembro en Discord; no se pueden cambiar roles'
-      });
-      continue;
-    }
-
-    const displayName = entry?.character.name || link.character_name;
-    const currentRankIds = [...rankIds].filter((id) => member.roles.cache.has(id));
-    const targetRankId = entry ? config.rankRoles[String(entry.rank)] || config.defaultRankRoleId : config.defaultRankRoleId;
-    const roleChanges = [];
-    if (!member.roles.cache.has(targetRankId)) roleChanges.push(`añadir ${guild.roles.cache.get(targetRankId)?.name || targetRankId}`);
-    for (const id of currentRankIds) {
-      if (id !== targetRankId) roleChanges.push(`quitar ${guild.roles.cache.get(id)?.name || id}`);
-    }
-
-    let professionsWarning = null;
-    if (!entry) {
-      for (const id of professionIds) {
-        if (member.roles.cache.has(id)) roleChanges.push(`quitar ${guild.roles.cache.get(id)?.name || id}`);
-      }
-    } else {
-      try {
-        const professions = await fetchCharacterProfessions(entry.character.name, entry.character.realm.slug, config.region);
-        if (!Array.isArray(professions.primaries) || professions.primaries.some((item) => !item.profession?.name)) {
-          throw new Error('datos incompletos');
-        }
-        const names = professions.primaries.map((item) => normalize(item.profession.name));
-        for (const [profession, id] of Object.entries(config.professionRoles)) {
-          if (names.includes(normalize(profession)) && !member.roles.cache.has(id)) {
-            roleChanges.push(`añadir profesión ${guild.roles.cache.get(id)?.name || id}`);
-          }
-        }
-      } catch {
-        professionsWarning = 'profesiones sin verificar; conservará sus roles actuales';
-      }
-    }
-
-    const prefix = guild.roles.cache.get(targetRankId)?.name || 'raider';
-    const expectedChannel = getRaiderChannelName(prefix, displayName, entry?.character.realm.slug || link.realm_slug);
-    let channel = link.raider_channel_id ? guild.channels.cache.get(link.raider_channel_id) : null;
-    if (!channel && link.raider_channel_id) channel = await guild.channels.fetch(link.raider_channel_id).catch(() => null);
-    if (channel?.type !== guildTextChannelType) channel = null;
-    if (!channel) {
-      const suffix = `-${cleanChannelName(displayName)}-${cleanChannelName(entry?.character.realm.slug || link.realm_slug)}`;
-      channel = guild.channels.cache.find((candidate) => candidate.type === guildTextChannelType && candidate.name.endsWith(suffix));
-    }
-    const channelChange = channel && channel.name !== expectedChannel ? `${channel.name} → ${expectedChannel}` : null;
-    items.push({
-      character: `${displayName} · ${entry?.character.realm.slug || link.realm_slug}`,
-      userId: link.user_id,
-      status: [entry ? `rango ${entry.rank}${config.rankRoles[String(entry.rank)] ? '' : ' sin mapear → Viajante'}` : 'fuera del roster → Viajante; retirar profesiones', professionsWarning].filter(Boolean).join('; '),
-      roleChanges,
-      channelChange
-    });
-  }
-  return items;
+  const roles = resolveCombatRoles(guild, options);
+  const ids = new Set(Object.values(roles));
+  if ([...ids].some(id => managedIds.has(id))) throw new Error('Los roles de combate no pueden coincidir con los roles de rango, roster o profesión.');
+  validateManagedRoles(guild, botMember, ids);
+  return roles;
 }
 
-export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRoleChange } = {}) {
+export async function removeRosterCombatRoles(member, config) {
+  const guild = member.guild;
+  const botMember = await guild.members.fetchMe();
+  const roles = await getManagedCombatRoles(guild, botMember, getManagedRoleSets(config).managedIds, { allowMissing: true });
+  await reconcileRoles(member, new Set(), new Set(Object.values(roles)), botMember);
+}
+
+export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRoleChange, onRaiderSync, recruitAbsences, now = Date.now } = {}) {
   const config = getWowConfig();
   const roster = await fetchGuildRoster();
-  const { rankIds: rankRoleIds, professionIds: professionRoleIds, managedIds } = getManagedRoleSets(config);
+  const { rankIds: rankRoleIds, membershipIds, professionIds: professionRoleIds, managedIds } = getManagedRoleSets(config);
   const botMember = await guild.members.fetchMe();
+  let combatRoster;
+  let combatRoles;
+  let combatError;
+  const auditKey = process.env.WOWAUDIT_API_KEY?.trim();
+  if (auditKey || config.rosterRoleId) {
+    try {
+      combatRoles = await getManagedCombatRoles(guild, botMember, managedIds, { allowMissing: true });
+      if (auditKey) {
+        resolveCombatRoles(guild);
+        combatRoster = await fetchCombatRoster(auditKey);
+      }
+    } catch (error) { combatError = error.message; }
+  }
+  const combatIds = new Set(Object.values(combatRoles || {}));
   validateManagedRoles(guild, botMember, managedIds);
-  const report = { synced: 0, ranksChecked: 0, defaultRankApplied: 0, outsideRoster: 0, outsideRosterDefaultApplied: 0, rankDetails: [], channelChanges: [], channelsRenamed: 0, channelDetails: [], channelFailures: [], professionsChecked: 0, skipped: [], failed: [], roleChanges: [] };
+  const report = { synced: 0, ranksChecked: 0, defaultRankApplied: 0, outsideRoster: 0, outsideRosterDefaultApplied: 0, rankDetails: [], channelChanges: [], channelsRenamed: 0, channelDetails: [], channelFailures: [], professionsChecked: 0, promotionMessages: [], skipped: [], failed: [], roleChanges: [] };
+
+  if (combatError) report.skipped.push(`Roles de combate sin actualizar: ${combatError}`);
 
   const roleChange = (link, characterName, realmSlug) => (roleId, action) => {
     const role = guild.roles.cache.get(roleId);
@@ -331,7 +310,7 @@ export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRo
       realmSlug,
       roleId,
       roleName: role?.name || roleId,
-      category: rankRoleIds.has(roleId) ? 'rango' : 'profesión',
+      category: combatIds.has(roleId) ? 'combate' : roleId === config.rosterRoleId ? 'roster' : rankRoleIds.has(roleId) ? 'rango' : 'profesión',
       action
     };
     report.roleChanges.push(entry);
@@ -358,8 +337,35 @@ export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRo
     }
 
     if (!rosterEntry) {
+      const isRecruit = Object.values(config.rankRoles).some(id =>
+        member.roles.cache.has(id) && guild.roles.cache.get(id)?.name?.trim().toLocaleLowerCase('es-ES') === 'recluta'
+      );
+      if (isRecruit) {
+        try {
+          const currentTime = now();
+          const since = recruitAbsences?.track(guild.id, link, currentTime);
+          if (!Number.isFinite(since)) throw new Error('registro persistente de ausencia no disponible');
+          if (currentTime - since < 24 * 60 * 60 * 1000) {
+            report.skipped.push(`${characterName}: Recluta ausente del roster; se conservan roles y canal durante 24 h desde la primera ausencia detectada.`);
+            continue;
+          }
+        } catch (error) {
+          report.failed.push(`${characterName}: no se pudo comprobar el plazo de Recluta (${error.message}); se conservan roles y canal.`);
+          continue;
+        }
+      }
       try {
-        const changes = await reconcileRoles(member, new Set([config.defaultRankRoleId]), managedIds, botMember, roleChange(link, characterName, characterRealm));
+        if (await characterStillInGuild(characterName, characterRealm, config.region)) {
+          recruitAbsences?.clear(guild.id, link.user_id);
+          report.skipped.push(`${characterName}: ausente del roster, pero su perfil confirma que sigue en la guild; se conservan roles y canal hasta poder comprobar el rango.`);
+          continue;
+        }
+      } catch (error) {
+        report.skipped.push(`${characterName}: no se pudo confirmar la salida de la guild con su perfil (${error.message}); se conservan roles y canal.`);
+        continue;
+      }
+      try {
+        const changes = await reconcileRoles(member, new Set([config.defaultRankRoleId]), new Set([...managedIds, ...combatIds]), botMember, roleChange(link, characterName, characterRealm));
         report.ranksChecked += 1;
         if (changes.changed) {
           report.defaultRankApplied += 1;
@@ -378,6 +384,10 @@ export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRo
     }
 
     const character = rosterEntry.character;
+    try { recruitAbsences?.clear(guild.id, link.user_id); } catch (error) {
+      report.failed.push(`${characterName}: no se pudo cancelar el plazo de Recluta (${error.message}); se conservan roles y canal.`);
+      continue;
+    }
     if (link.character_name !== character.name || link.realm_slug !== character.realm.slug) {
       try {
       saveLink?.(guild.id, link.user_id, character.name, character.realm.slug);
@@ -389,8 +399,16 @@ export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRo
     const rankKey = String(rosterEntry.rank);
     const configuredRankRoleId = config.rankRoles[rankKey];
     const rankRoleId = configuredRankRoleId || config.defaultRankRoleId;
+    const promotion = getRaiderPromotion(guild, member, rankRoleId, config.rankRoles);
+    const keepsRoster = !config.rosterRoleId || (Number.isInteger(rosterEntry.rank) && rosterEntry.rank >= 0 && rosterEntry.rank <= config.rosterMinRank);
+    let rankUpdated = false;
     try {
-      const changes = await reconcileRoles(member, new Set([rankRoleId]), rankRoleIds, botMember, roleChange(link, character.name, character.realm.slug));
+      const desiredRoles = new Set([rankRoleId]);
+      if (config.rosterRoleId && keepsRoster) {
+        desiredRoles.add(config.rosterRoleId);
+      }
+      const changes = await reconcileRoles(member, desiredRoles, membershipIds, botMember, roleChange(link, character.name, character.realm.slug));
+      rankUpdated = true;
       report.ranksChecked += 1;
       if (changes.changed) {
         const roleName = guild.roles.cache.get(rankRoleId)?.name || rankRoleId;
@@ -401,9 +419,34 @@ export async function synchronizeWowRoles(guild, linkedMembers, { saveLink, onRo
       report.failed.push(`${character.name}: rango ${rankKey} sin actualizar (${error.message})`);
     }
 
+    if (!keepsRoster && rankUpdated) {
+      try {
+        await reconcileRoles(member, new Set(), combatIds, botMember, roleChange(link, character.name, character.realm.slug));
+      } catch (error) { report.failed.push(`${character.name}: roles de combate sin retirar (${error.message})`); }
+    } else if (keepsRoster && combatRoster) {
+      const auditCharacter = findAuditCharacter(combatRoster, character.name, character.realm.slug);
+      const role = combatRole(auditCharacter?.role);
+      if (!role) report.skipped.push(`${character.name}: rol de raid WoWAudit ausente, desconocido o ambiguo; se conservan los roles de combate.`);
+      else {
+        try {
+          await reconcileRoles(member, new Set([combatRoles[role]]), combatIds, botMember, roleChange(link, character.name, character.realm.slug));
+        } catch (error) { report.failed.push(`${character.name}: rol de combate sin actualizar (${error.message})`); }
+      }
+    }
+
     const channelChangesBefore = report.channelsRenamed;
-    await updateRaiderChannelName(guild, link, member, config, report, character.name, character.realm.slug, saveLink);
+    const raiderChannel = await updateRaiderChannelName(guild, link, member, config, report, character.name, character.realm.slug, saveLink);
     if (report.channelsRenamed > channelChangesBefore) report.channelChanges.push(report.channelDetails.at(-1));
+
+    if (rankUpdated && promotion.targetIsRaider && onRaiderSync) {
+      try {
+        const sent = await onRaiderSync({ guild, link: { ...link, character_name: character.name, realm_slug: character.realm.slug }, channel: raiderChannel, promoted: promotion.promoted });
+        if (sent) report.promotionMessages.push(character.name);
+      } catch (error) {
+        report.failed.push(`${character.name}: ${error.message}`);
+        console.error(`Aviso de ascenso Raider para ${character.name}:`, error.message, error.cause?.code || '');
+      }
+    }
 
     try {
       const professions = await fetchCharacterProfessions(character.name, character.realm.slug, config.region);

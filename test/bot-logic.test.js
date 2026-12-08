@@ -21,10 +21,10 @@ process.env.WOW_PROFESSION_ROLE_IDS = JSON.stringify({
 });
 
 const {
+  announceRaiderMainChange,
+  getWowConfig,
   findGuildRosterCharacter,
   getUnlinkedMappedRosterMembers,
-  previewWowRoleSync,
-  rankGuildRosterCandidates,
   synchronizeWowRoles
 } = await import('../src/wow-sync.js');
 const { renderCauldronSchedule, updateCauldronPanel } = await import('../src/cauldron-panel.js');
@@ -80,11 +80,12 @@ function blizzardResponse(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-function mockBlizzard(t, { roster, professions = { primaries: [{ profession: { name: 'Alchemy' } }] }, professionStatus = 200 }) {
+function mockBlizzard(t, { roster, professions = { primaries: [{ profession: { name: 'Alchemy' } }] }, professionStatus = 200, profile = { name: 'Asherrna', realm: { slug: 'sanguino' } }, profileStatus = 200 }) {
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
     if (url.includes('/roster')) return blizzardResponse(roster);
     if (url.includes('/professions')) return blizzardResponse(professions, professionStatus);
+    if (url.includes('/profile/wow/character/')) return blizzardResponse(profile, profileStatus);
     if (url.includes('oauth.battle.net')) return blizzardResponse({ access_token: 'test-token', expires_in: 3600 });
     throw new Error(`Petición inesperada en prueba: ${url}`);
   });
@@ -139,6 +140,78 @@ test('si el personaje sale del roster, asigna Viajante y retira roles de profesi
   assert.equal(member.roles.cache.has(roleIds.blacksmithing), false);
   assert.equal(report.outsideRosterDefaultApplied, 1);
 });
+
+test('el perfil de la misma guild protege roles y canal cuando falta en el roster', async (t) => {
+  mockBlizzard(t, { roster: { members: [] }, profile: {
+    name: 'Asherrna', realm: { slug: 'sanguino' },
+    guild: { key: { href: 'https://eu.api.blizzard.com/data/wow/guild/sanguino/whitebird?namespace=profile-eu' } }
+  } });
+  const { guild, changes } = makeGuild([roleIds.rank2, roleIds.alchemy]);
+  const report = await synchronizeWowRoles(guild, [linked]);
+  assert.deepEqual(changes, []);
+  assert.equal(report.outsideRosterDefaultApplied, 0);
+  assert.match(report.skipped[0], /su perfil confirma/);
+  assert.equal(report.channelsRenamed, 0);
+});
+
+test('otra guild en el perfil confirma la salida y permite retirar roles', async (t) => {
+  mockBlizzard(t, { roster: { members: [] }, profile: {
+    name: 'Asherrna', realm: { slug: 'sanguino' },
+    guild: { key: { href: 'https://eu.api.blizzard.com/data/wow/guild/uldum/whitebird?namespace=profile-eu' } }
+  } });
+  const { guild, member } = makeGuild([roleIds.rank2, roleIds.alchemy]);
+  const report = await synchronizeWowRoles(guild, [linked]);
+  assert.equal(report.outsideRosterDefaultApplied, 1);
+  assert.equal(member.roles.cache.has(roleIds.rank2), false);
+  assert.equal(member.roles.cache.has(roleIds.alchemy), false);
+});
+
+for (const oldGuild of [undefined, { key: { href: 'https://eu.api.blizzard.com/data/wow/guild/sanguino/previous-guild?namespace=profile-eu' } }]) {
+  test(`Recluta conserva roles y canal con roster ausente y perfil antiguo ${oldGuild ? 'de otra guild' : 'sin guild'}`, async (t) => {
+    mockBlizzard(t, { roster: { members: [] }, profile: {
+      name: linked.character_name, realm: { slug: linked.realm_slug }, guild: oldGuild
+    } });
+    const { guild, changes, roles } = makeGuild([roleIds.rank2, roleIds.alchemy]);
+    roles.get(roleIds.rank2).name = ' Recluta ';
+    const channel = { id: 'recruit-channel', type: 0, name: 'recluta-asherrna-sanguino', setName: async () => assert.fail('no debe renombrar el canal') };
+    guild.channels.cache.set(channel.id, channel);
+    const report = await synchronizeWowRoles(guild, [{ ...linked, raider_channel_id: channel.id }], {
+      recruitAbsences: { track: () => 1000, clear: () => {} }, now: () => 1000,
+      onRoleChange: () => assert.fail('no debe registrar cambios'),
+      onRaiderSync: () => assert.fail('no debe felicitar')
+    });
+    assert.deepEqual(changes, []);
+    assert.equal(report.defaultRankApplied, 0);
+    assert.equal(report.channelsRenamed, 0);
+    assert.match(report.skipped[0], /Recluta ausente del roster/);
+  });
+}
+
+test('Recluta vuelve a sincronizar su rango cuando aparece en el roster', async (t) => {
+  mockBlizzard(t, { roster: rosterWith(linked.character_name, 0) });
+  const { guild, member, roles } = makeGuild([roleIds.rank2]);
+  roles.get(roleIds.rank2).name = 'Recluta';
+  const report = await synchronizeWowRoles(guild, [linked]);
+  assert.equal(member.roles.cache.has(roleIds.rank0), true);
+  assert.equal(member.roles.cache.has(roleIds.rank2), false);
+  assert.equal(report.ranksChecked, 1);
+});
+
+for (const scenario of [
+  { label: '404', profileStatus: 404 },
+  { label: '500', profileStatus: 500 },
+  { label: 'perfil incompleto', profile: {} },
+  { label: 'guild incompleta', profile: { name: 'Asherrna', realm: { slug: 'sanguino' }, guild: {} } }
+]) {
+  test(`conserva los roles si la segunda comprobación devuelve ${scenario.label}`, async (t) => {
+    mockBlizzard(t, { roster: { members: [] }, ...scenario });
+    const { guild, changes } = makeGuild([roleIds.rank2, roleIds.alchemy]);
+    const report = await synchronizeWowRoles(guild, [linked]);
+    assert.deepEqual(changes, []);
+    assert.match(report.skipped[0], /no se pudo confirmar la salida/);
+    assert.equal(report.channelsRenamed, 0);
+  });
+}
 
 test('si sale del roster y el usuario ya dejó Discord, lo omite sin intentar cambiar roles', async (t) => {
   mockBlizzard(t, { roster: { members: [] } });
@@ -210,16 +283,6 @@ test('vinculación manual respeta los acentos del roster y excluye los ya vincul
   ]);
 });
 
-test('búsqueda aproximada no mezcla nombres que solo difieren en acentos', () => {
-  const ranked = rankGuildRosterCandidates({ members: [
-    { character: { name: 'Agô', realm: { slug: 'zuljin' } } },
-    { character: { name: 'Agó', realm: { slug: 'sanguino' } } }
-  ] }, ['Ago']);
-
-  assert.ok(ranked[0].score < 0.62, 'una diferencia de acento no debe bastar para proponer una vinculación');
-  assert.equal(ranked.length, 2);
-});
-
 test('panel muestra una mención de rol real y las asignaciones del día', () => {
   const content = renderCauldronSchedule([
     { weekday: 'monday', cauldron_type: 'potis', character_name: 'Asherrna' },
@@ -281,6 +344,45 @@ test('la sincronización renombra el canal Raider según el rol, personaje y rei
   assert.deepEqual(report.channelDetails, ['raider-antiguo-sanguino → raider-asherrna-sanguino']);
 });
 
+test('cambiar de main renombra el canal asociado y explica el cambio en ese mismo canal', async () => {
+  const { guild } = makeGuild([roleIds.rank2]);
+  const previous = { ...linked, character_name: 'Monknalisa', raider_channel_id: 'raider-channel' };
+  const character = { name: 'Rubênn', realm: 'sanguino' };
+  const events = [];
+  const channel = {
+    id: previous.raider_channel_id,
+    type: 0,
+    name: 'raider-monknalisa-sanguino',
+    setName: async (name) => { events.push(name); channel.name = name; },
+    send: async (payload) => { events.push(payload); }
+  };
+  guild.channels.cache.set(channel.id, channel);
+
+  assert.match(await announceRaiderMainChange(guild, previous, character), /Cambio de main anunciado/);
+  assert.equal(events[0], 'raider-rubenn-sanguino');
+  assert.match(events[1].content, /Monknalisa · sanguino.*Rubênn · sanguino/);
+  assert.match(events[1].content, /#raider-monknalisa-sanguino.*#raider-rubenn-sanguino/);
+  assert.deepEqual(events[1].allowedMentions, { parse: [] });
+
+  await announceRaiderMainChange(guild, { ...previous, character_name: character.name }, character);
+  assert.equal(events.length, 2);
+});
+
+test('distingue un renombrado correcto de un aviso que Discord rechaza', async () => {
+  const { guild } = makeGuild([roleIds.rank2]);
+  const channel = {
+    id: 'raider-channel',
+    type: 0,
+    name: 'raider-monknalisa-sanguino',
+    setName: async (name) => { channel.name = name; },
+    send: async () => { throw new Error('Missing permissions'); }
+  };
+  guild.channels.cache.set(channel.id, channel);
+  const status = await announceRaiderMainChange(guild, { ...linked, raider_channel_id: channel.id }, { name: 'Rubênn', realm: 'sanguino' });
+  assert.equal(channel.name, 'raider-rubenn-sanguino');
+  assert.match(status, /renombrado.*No se pudo publicar el aviso/);
+});
+
 test('encuentra un canal Raider antiguo por nombre y guarda su ID en el vínculo', async (t) => {
   mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
   const { guild } = makeGuild([roleIds.rank2]);
@@ -291,19 +393,6 @@ test('encuentra un canal Raider antiguo por nombre y guarda su ID en el vínculo
   await synchronizeWowRoles(guild, [linked], { saveLink: (...args) => saved.push(args) });
 
   assert.deepEqual(saved, [['discord-guild-1', linked.user_id, linked.character_name, linked.realm_slug, channel.id]]);
-});
-
-test('la vista previa predice cambios de rango y profesión sin modificar roles', async (t) => {
-  mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
-  const { guild, member, changes } = makeGuild([roleIds.rank0, roleIds.blacksmithing]);
-
-  const items = await previewWowRoleSync(guild, [linked]);
-
-  assert.equal(items.length, 1);
-  assert.match(items[0].status, /rango 2/);
-  assert.deepEqual(items[0].roleChanges, ['añadir Raider', 'quitar Guild Master', 'añadir profesión Alquimista']);
-  assert.deepEqual(changes, []);
-  assert.equal(member.roles.cache.has(roleIds.rank0), true);
 });
 
 test('la sincronización emite cada cambio real para guardarlo en el historial', async (t) => {
@@ -349,4 +438,201 @@ test('el horario diario respeta Europe/Madrid y calcula el siguiente día si ya 
   assert.equal(getGuildWeekday('Europe/Madrid', Date.parse('2026-10-11T22:30:00.000Z')), 'monday');
   assert.equal(nextDailyRun(4, 'Europe/Madrid', beforeRun), Date.parse('2026-10-12T02:00:00.000Z'));
   assert.equal(nextDailyRun(4, 'Europe/Madrid', afterRun), Date.parse('2026-10-13T02:00:00.000Z'));
+});
+
+test('el ascenso Recluta → Raider se detecta antes del cambio y entrega el canal resuelto', async (t) => {
+  mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
+  const { guild, roles } = makeGuild([roleIds.rank0]);
+  roles.get(roleIds.rank0).name = 'Recluta';
+  const channel = { id: 'raider-channel', type: 0, name: 'raider-asherrna-sanguino' };
+  guild.channels.cache.set(channel.id, channel);
+  const events = [];
+  const options = { onRaiderSync: async event => { events.push(event); return event.promoted; } };
+  const report = await synchronizeWowRoles(guild, [{ ...linked, raider_channel_id: channel.id }], options);
+  assert.equal(events[0].promoted, true);
+  assert.equal(events[0].channel, channel);
+  assert.deepEqual(report.promotionMessages, ['Asherrna']);
+  await synchronizeWowRoles(guild, [{ ...linked, raider_channel_id: channel.id }], options);
+  assert.equal(events[1].promoted, false);
+});
+
+test('no considera ascenso a un Raider ya existente, una primera vinculación ni un cambio desde otro rango', async (t) => {
+  mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
+  for (const initial of [[roleIds.rank2], [], [roleIds.rank0]]) {
+    const { guild } = makeGuild(initial);
+    const events = [];
+    await synchronizeWowRoles(guild, [linked], { onRaiderSync: async event => { events.push(event); } });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].promoted, false);
+  }
+});
+
+test('no felicita si falla la actualización del rango ni cuando el personaje sale del roster', async (t) => {
+  mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
+  const { guild, member, roles } = makeGuild([roleIds.rank0]);
+  roles.get(roleIds.rank0).name = 'Recluta';
+  member.roles.add = async () => { throw new Error('Missing Permissions'); };
+  let calls = 0;
+  await synchronizeWowRoles(guild, [linked], { onRaiderSync: async () => { calls++; } });
+  assert.equal(calls, 0);
+  mockBlizzard(t, { roster: { members: [] } });
+  await synchronizeWowRoles(guild, [linked], { onRaiderSync: async () => { calls++; } });
+  assert.equal(calls, 0);
+});
+
+test('un fallo del aviso de ascenso no detiene las profesiones ni la sincronización', async (t) => {
+  mockBlizzard(t, { roster: rosterWith('Asherrna', 2) });
+  const { guild, roles } = makeGuild([roleIds.rank0]);
+  roles.get(roleIds.rank0).name = 'Recluta';
+  const report = await synchronizeWowRoles(guild, [linked], { onRaiderSync: async () => { throw new Error('Aviso pendiente'); } });
+  assert.equal(report.synced, 1);
+  assert.equal(report.professionsChecked, 1);
+  assert.ok(report.failed.some(message => message.includes('Aviso pendiente')));
+});
+
+
+test('roster usa el umbral de Blizzard, independientemente del nombre y mapeo del rol', async (t) => {
+  const rosterId = '100000000000099';
+  const keys = ['WOW_ROSTER_ROLE_ID', 'WOW_ROSTER_MIN_RANK', 'WOWAUDIT_API_KEY'];
+  const previous = keys.map(key => process.env[key]);
+  process.env.WOW_ROSTER_ROLE_ID = rosterId;
+  process.env.WOW_ROSTER_MIN_RANK = '4';
+  process.env.WOWAUDIT_API_KEY = 'test-audit';
+  t.after(() => {
+    keys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i];
+    });
+  });
+  let selectedRoster;
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = String(input);
+    if (url.endsWith('/v1/characters')) return blizzardResponse([{ id: 1, name: 'Asherrna', realm: 'sanguino', role: 'Ranged' }]);
+    if (url.includes('/roster')) return blizzardResponse(selectedRoster);
+    if (url.includes('/professions')) return blizzardResponse({ primaries: [] });
+    if (url.includes('/profile/wow/character/')) return blizzardResponse({ name: 'Asherrna', realm: { slug: 'sanguino' } });
+    return blizzardResponse({ access_token: 'test-token', expires_in: 3600 });
+  });
+  const { guild, member, roles } = makeGuild([roleIds.rank2]);
+  roles.set(rosterId, { id: rosterId, name: 'roster', position: 6, managed: false });
+  for (const [id, name] of [['tank', 'Tankes'], ['heal', 'Healers'], ['dps', 'DPS']]) {
+    roles.set(id, { id, name, position: 6, managed: false });
+  }
+  roles.get(roleIds.rank2).name = 'Social';
+  selectedRoster = rosterWith('Asherrna', 2);
+  await synchronizeWowRoles(guild, []);
+  assert.equal(member.roles.cache.has(rosterId), false);
+  for (const rank of [0, 2, 4, 5, 4]) {
+    selectedRoster = rosterWith('Asherrna', rank);
+    const hadRoster = member.roles.cache.has(rosterId);
+    const report = await synchronizeWowRoles(guild, [linked]);
+    assert.equal(member.roles.cache.has(rosterId), rank <= 4);
+    assert.equal(member.roles.cache.has('dps'), rank <= 4);
+    if (rank === 5) assert.ok(report.roleChanges.some(change => change.roleId === 'dps' && change.category === 'combate' && change.action === 'removed'));
+    assert.equal(report.roleChanges.some(change => change.roleId === rosterId && change.category === 'roster'), hadRoster !== (rank <= 4));
+    const unchanged = await synchronizeWowRoles(guild, [linked]);
+    assert.equal(unchanged.roleChanges.length, 0);
+  }
+  process.env.WOW_ROSTER_MIN_RANK = '0';
+  await synchronizeWowRoles(guild, [linked]);
+  assert.equal(member.roles.cache.has(rosterId), false);
+  selectedRoster = rosterWith('Asherrna', 0);
+  await synchronizeWowRoles(guild, [linked]);
+  assert.equal(member.roles.cache.has(rosterId), true);
+  delete process.env.WOWAUDIT_API_KEY;
+  selectedRoster = { members: [] };
+  await synchronizeWowRoles(guild, [linked]);
+  assert.equal(member.roles.cache.has(rosterId), false);
+  assert.equal(member.roles.cache.has('dps'), false);
+  delete process.env.WOW_ROSTER_MIN_RANK;
+  assert.equal(getWowConfig().rosterMinRank, 4);
+  for (const invalid of ['', '-1', '1.5', 'abc', '9007199254740992']) {
+    process.env.WOW_ROSTER_MIN_RANK = invalid;
+    assert.throws(() => getWowConfig(), /WOW_ROSTER_MIN_RANK/);
+  }
+});
+
+for (const raidRole of ['Tank', 'Healer', 'Ranged', null]) {
+  test(`sync roles de combate con rangos: ${raidRole}`, async (t) => {
+    const previousKey = process.env.WOWAUDIT_API_KEY;
+    process.env.WOWAUDIT_API_KEY = 'test-audit';
+    t.after(() => { if (previousKey === undefined) delete process.env.WOWAUDIT_API_KEY; else process.env.WOWAUDIT_API_KEY = previousKey; });
+    const { guild, member, roles } = makeGuild([roleIds.rank0]);
+    for (const [id, name] of [['tank', 'Tankes'], ['heal', 'Healers'], ['dps', 'DPS']]) roles.set(id, { id, name, position: 6, managed: false });
+    member.roles.cache.set('dps', roles.get('dps'));
+    t.mock.method(globalThis, 'fetch', async input => {
+      const url = String(input);
+      if (url.endsWith('/v1/characters')) return blizzardResponse([{ id: 1, name: linked.character_name, realm: linked.realm_slug, role: raidRole }]);
+      if (url.includes('/roster')) return blizzardResponse(rosterWith('Asherrna', 2));
+      if (url.includes('/professions')) return blizzardResponse({ primaries: [] });
+    if (url.includes('/profile/wow/character/')) return blizzardResponse({ name: 'Asherrna', realm: { slug: 'sanguino' } });
+      if (url.includes('oauth.battle.net')) return blizzardResponse({ access_token: 'test', expires_in: 3600 });
+      throw new Error(`Petición inesperada: ${url}`);
+    });
+    const report = await synchronizeWowRoles(guild, [linked]);
+    const expected = ({ Tank: 'tank', Healer: 'heal', Ranged: 'dps' })[raidRole] || 'dps';
+    assert.equal(member.roles.cache.has(expected), true);
+    assert.equal(['tank', 'heal', 'dps'].filter(id => member.roles.cache.has(id)).length, 1);
+    assert.equal(member.roles.cache.has(roleIds.rank2), true);
+    assert.equal(report.failed.length, 0);
+    if (raidRole === null) assert.ok(report.skipped.some(message => message.includes('rol de raid')));
+    if (raidRole === 'Healer') assert.equal(report.roleChanges.filter(change => change.category === 'combate').length, 2);
+  });
+}
+
+for (const elapsed of [24 * 60 * 60 * 1000 - 1, 24 * 60 * 60 * 1000, 25 * 60 * 60 * 1000]) {
+  test(`Recluta ausente durante ${elapsed} ms solo pierde roles al cumplir 24 h`, async t => {
+    mockBlizzard(t, { roster: { members: [] } });
+    const { guild, member, roles, changes } = makeGuild([roleIds.rank2, roleIds.alchemy]);
+    roles.get(roleIds.rank2).name = 'Recluta';
+    const since = 1000;
+    const report = await synchronizeWowRoles(guild, [linked], {
+      recruitAbsences: { track: () => since, clear: () => {} }, now: () => since + elapsed
+    });
+    const expired = elapsed >= 24 * 60 * 60 * 1000;
+    assert.equal(member.roles.cache.has(roleIds.default), expired);
+    assert.equal(member.roles.cache.has(roleIds.rank2), !expired);
+    assert.equal(member.roles.cache.has(roleIds.alchemy), !expired);
+    assert.equal(report.outsideRosterDefaultApplied, expired ? 1 : 0);
+    if (!expired) assert.deepEqual(changes, []);
+  });
+}
+
+for (const profileStatus of [404, 500]) {
+  test(`Recluta tras 24 h conserva roles si el perfil falla con ${profileStatus}`, async t => {
+    mockBlizzard(t, { roster: { members: [] }, profileStatus });
+    const { guild, roles, changes } = makeGuild([roleIds.rank2]);
+    roles.get(roleIds.rank2).name = 'Recluta';
+    const report = await synchronizeWowRoles(guild, [linked], {
+      recruitAbsences: { track: () => 0, clear: () => {} }, now: () => 24 * 60 * 60 * 1000
+    });
+    assert.deepEqual(changes, []);
+    assert.match(report.skipped[0], /no se pudo confirmar la salida/);
+  });
+}
+
+for (const rosterPresent of [false, true]) {
+  test(`cancela la ausencia de Recluta cuando ${rosterPresent ? 'reaparece en roster' : 'el perfil confirma Whitebird'}`, async t => {
+    mockBlizzard(t, { roster: rosterPresent ? rosterWith(linked.character_name, 2) : { members: [] }, profile: {
+      name: linked.character_name, realm: { slug: linked.realm_slug },
+      guild: { key: { href: 'https://eu.api.blizzard.com/data/wow/guild/sanguino/whitebird' } }
+    } });
+    const { guild, roles } = makeGuild([roleIds.rank2]);
+    roles.get(roleIds.rank2).name = 'Recluta';
+    const cleared = [];
+    await synchronizeWowRoles(guild, [linked], {
+      recruitAbsences: { track: () => 0, clear: (...args) => cleared.push(args) }, now: () => 24 * 60 * 60 * 1000
+    });
+    assert.deepEqual(cleared, [[guild.id, linked.user_id]]);
+  });
+}
+
+test('Recluta conserva roles si no puede persistir el plazo', async t => {
+  mockBlizzard(t, { roster: { members: [] } });
+  const { guild, roles, changes } = makeGuild([roleIds.rank2]);
+  roles.get(roleIds.rank2).name = 'Recluta';
+  const report = await synchronizeWowRoles(guild, [linked], {
+    recruitAbsences: { track: () => { throw new Error('SQLite unavailable'); } }
+  });
+  assert.deepEqual(changes, []);
+  assert.match(report.failed[0], /no se pudo comprobar el plazo/);
 });
