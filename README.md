@@ -260,6 +260,14 @@ npm start
 
 Mantén `data/` y `.env` en el servidor y fuera de Git. Este proyecto puede desplegarse y reiniciarse sin afectar al bot de la ruleta.
 
+## Alerta diaria de confirmados WoWAudit
+
+Con `WOWAUDIT_API_KEY` y `OFFICER_REPORT_CHANNEL_ID` configurados, el bot consulta los eventos de hoy y publica una alerta por cada evento con **menos de 20 confirmados**. Se ejecuta una vez al día junto a los calderos: a las **22:00** de `WOW_SYNC_TIMEZONE` (por defecto `Europe/Madrid`). No necesita canal de loot ni comandos nuevos. Requiere reiniciar/reconstruir el bot tras actualizar el código.
+
+Se utiliza `present_size` de `GET /v1/raids`, no el total del roster ni los seleccionados para bosses. La fecha es la del evento en WoWAudit, comparada con el día local de la zona configurada. Incluye eventos Planned y Locked, también opcionales; excluye cancelados. Con 20 o más o sin evento no envía nada. La alerta indica evento, hora, confirmados y cuántos faltan para 20, sin menciones. No agrupa personajes alternativos en personas.
+
+Los fallos de API o respuestas incompatibles se registran en los logs y no se interpretan como cero confirmados; tampoco interrumpen la sincronización ni los calderos. No se repite la comprobación durante el día ni se recupera una ejecución si el bot estaba apagado a esa hora, siguiendo el programador diario existente.
+
 ## Informe de raiders de WoWAudit
 
 Integración opcional: miércoles a las **20:00 Europe/Madrid**, con cambios de horario de verano/invierno. No requiere cron ni otra automatización. Configura en `.env`:

@@ -1,5 +1,6 @@
 import { notifyRaiderPromotion } from './raider-promotion.js';
 import 'dotenv/config';
+import { sendDailyRaidAlerts } from './raid-alerts.js';
 import { publishRaiderReport, sortRaiderReport } from './raider-report.js';
 import { startRaiderScheduler } from './raider-scheduler.js';
 import { startGearReminderScheduler, getGearReminderConfig, fetchGearReminderMessages, sendPreparedGearReminders } from './gear-reminders.js';
@@ -601,6 +602,11 @@ function scheduleDailyCauldronReminders(readyClient, timeZone) {
   setTimeout(async () => {
     try {
       const guild = await readyClient.guilds.fetch(guildId);
+      try {
+        await sendDailyRaidAlerts(guild, {
+          apiKey: process.env.WOWAUDIT_API_KEY, channelId: officerReportChannelId, timeZone
+        });
+      } catch (error) { console.error('Falló la alerta diaria de confirmados WoWAudit:', error.message); }
       const report = await sendDailyCauldronReminders(guild, timeZone);
       console.log(`Avisos de calderos ${report.weekday}: ${report.sent} enviados · ${report.skipped} omitidos.`);
     } catch (error) {
