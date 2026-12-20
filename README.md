@@ -55,7 +55,7 @@ Las tareas se ejecutan dentro del proceso del bot, sin cron. Las zonas IANA resp
 | `/informe-raiders` | Actualiza la tabla de raiders y elige su canal de publicación (oficiales). |
 | `/bis-proponer` | Envía una propuesta BIS a un raider vinculado (oficiales). |
 | `/calderos-asignar dia tipo [usuario]` | Asigna un turno semanal. Si omites el usuario, abre un selector privado de alquimistas (oficiales). |
-| `/calderos-disponibles [dia]` | Consulta los alquimistas del roster sin turno semanal o libres el día elegido (oficiales). |
+| `/calderos-disponibles [dia]` | Lista a quienes pueden asumir un primer o segundo caldero semanal. Permite filtrar por día (oficiales). |
 | `/calderos-quitar dia tipo` | Retira solo ese turno y actualiza el panel (oficiales). |
 | `/calderos-publicar` | Publica o cambia el canal del panel de calderos (oficiales). |
 | `/calderos-ver` | Muestra en privado el reparto actual de calderos (oficiales). |
@@ -152,14 +152,18 @@ Cada día de raid admite **Potis 1**, **Potis 2** y **Frascos**. El reparto se r
 | Añadir el segundo caldero de pociones de los lunes | `/calderos-asignar dia:Lunes tipo:Potis 2` y elegir en el menú |
 | Buscar relevo para los frascos sin tocar las pociones | `/calderos-asignar dia:Lunes tipo:Frascos` y elegir en el menú |
 | Volver a un caldero de pociones los lunes | `/calderos-quitar dia:Lunes tipo:Potis 2` |
-| Consultar quién no tiene ningún turno | `/calderos-disponibles` |
-| Incluir a quienes cubren otros días | `/calderos-disponibles dia:Lunes` |
+| Ver quién puede asumir un primer o segundo turno semanal | `/calderos-disponibles` |
+| Ver quién puede cubrir el lunes | `/calderos-disponibles dia:Lunes` |
 
-El selector muestra el responsable actual. Aparecen primero los alquimistas sin ninguna asignación y después quienes cubren otros días, con sus días de turno. Se excluye a quienes ya cubren el día elegido. La consulta es privada y no envía menciones. Al elegir un nombre, el bot comprueba de nuevo los roles, el vínculo, el canal y el reparto antes de guardar. Si otro oficial ha cambiado ese turno, hay que abrir el selector de nuevo.
+Cada persona puede cubrir **hasta dos calderos semanales en días distintos**. Potis 1, Potis 2 y Frascos cuentan por igual. Por ejemplo, quien prepara frascos el lunes puede encargarse de Potis 2 el miércoles. El límite se aplica tanto al selector como a la asignación directa. Se conservan los turnos anteriores y cada uno cuenta para el límite.
+
+La lista y el selector muestran primero a los alquimistas sin turno (0/2) y después a quienes pueden asumir el segundo (1/2), con el día y el caldero que ya cubren. Quienes llegan a 2/2 vuelven a aparecer al liberar o reasignar uno de sus turnos. Si eliges un día se excluye a quienes ya lo cubren.
+
+El selector muestra el responsable actual. La consulta es privada y no envía menciones. Al elegir un nombre, el bot comprueba de nuevo los roles, el vínculo, el canal y el reparto antes de guardar. Si otro oficial ha cambiado ese turno o las asignaciones del candidato, hay que abrir el selector de nuevo.
 
 La búsqueda usa los roles de Discord `WOW_ROSTER_ROLE_ID` y `Alchemy` de `WOW_PROFESSION_ROLE_IDS`. Requiere un main de nombre único y un canal Raider donde el bot pueda enviar avisos. Consulta a los miembros vinculados por ID, sin pedir acceso a la lista completa del servidor. La disponibilidad indica que el turno está libre en el reparto de esa persona. Conviene confirmar asistencia y receta con ella.
 
-Si ya sabes quién se encarga, puedes indicar `usuario` para asignarlo directamente sin filtrar por roles. También requiere un main con nombre único y canal Raider asociado. En las nuevas asignaciones, una persona solo puede ocupar un puesto al día. El bot conserva el reparto anterior, incluso si una persona ya llevaba pociones y frascos.
+Si ya sabes quién se encarga, puedes indicar `usuario` para asignarlo directamente sin filtrar por roles. También requiere un main con nombre único y canal Raider asociado.
 
 El despliegue registra los comandos actualizados (`npm run register`). No hay migración de SQLite. En `wow_cauldron_assignments` se conservan las claves `potis` y `frascos`. La fila opcional `potis2` identifica el segundo puesto del día. Los lectores externos que no traduzcan esa clave pueden mostrarla tal cual.
 

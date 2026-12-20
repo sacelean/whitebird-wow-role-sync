@@ -177,8 +177,10 @@ test('filtra por ambos roles, main único y canal accesible, y separa libres de 
   members.get(addMember('Robot')).user.bot = true;
   members.set(addMember('Ausente'), Object.assign(new Error('gone'), { code: 10007 }));
   const free = await run('calderos-disponibles');
-  assert.match(free.content, /Zeta/);
-  assert.doesNotMatch(free.content, /Titular|Uno|Sinprof|Sinrol|Sincanal|Sinpermiso|Igual|Ámbar|Robot|Ausente|parcial/);
+  assert.match(free.content, /0\/2[\s\S]*Zeta[\s\S]*1\/2[\s\S]*Ámbar.*martes.*Potis 2/);
+  assert.match(free.content, /Titular.*lunes.*Frascos/);
+  assert.match(free.content, /Uno.*lunes.*Potis 1/);
+  assert.doesNotMatch(free.content, /Sinprof|Sinrol|Sincanal|Sinpermiso|Igual|Robot|Ausente|parcial/);
   assert.deepEqual(free.allowedMentions, { parse: [] });
   const day = await run('calderos-disponibles', { dia: 'monday' });
   assert.match(day.content, /Zeta[\s\S]*Ámbar.*martes/);
@@ -211,7 +213,57 @@ test('añade Potis 2 desde el menú y conserva la asignación aunque falte el pa
   const result = await run(null, {}, selected);
   assert.match(result.content, /Cambio guardado.*calderos-publicar/);
   assert.equal(owner('potis2'), 'Suplente');
-  assert.doesNotMatch((await run('calderos-disponibles')).content, /Suplente/);
+  assert.match((await run('calderos-disponibles')).content, /Suplente.*lunes.*Potis 2/);
+  assert.doesNotMatch((await run('calderos-disponibles', { dia: 'monday' })).content, /Suplente/);
+  assert.equal(edits.length, 0);
+});
+
+test('admite dos turnos en días distintos, bloquea el tercero y libera al sustituir', async () => {
+  const id = addMember('Ámbar');
+  setCauldronAssignment(guildId, 'tuesday', 'frascos', 'A\u0301MBAR');
+  const menu = await run('calderos-asignar', monday('potis2'));
+  const option = menu.components[0].toJSON().components[0].options.find((item) => item.label === 'Ámbar');
+  assert.match(option.description, /1\/2.*martes.*Frascos/);
+  const second = await run(null, {}, pick(menu, 'Ámbar'));
+  assert.match(second.content, /2\/2/);
+  assert.equal(owner('potis2'), 'Ámbar');
+  const repeated = await run('calderos-asignar', monday('potis2', id));
+  assert.match(repeated.content, /ya está asignado/);
+  assert.doesNotMatch((await run('calderos-disponibles')).content, /Ámbar/);
+  assert.doesNotMatch((await run('calderos-disponibles', { dia: 'wednesday' })).content, /Ámbar/);
+  const third = { dia: 'wednesday', tipo: 'potis' };
+  setCauldronAssignment(guildId, 'wednesday', 'potis', 'Actual');
+  const full = await run('calderos-asignar', third);
+  assert.ok(!full.components[0].toJSON().components[0].options.some((item) => item.label === 'Ámbar'));
+  const denied = await run('calderos-asignar', { ...third, usuario: id });
+  assert.match(denied.content, /máximo de 2 calderos semanales/);
+  assert.equal(getCauldronAssignments(guildId).find((row) => row.weekday === 'wednesday').character_name, 'Actual');
+  assert.equal(edits.length, 1);
+  await run('calderos-asignar', monday('potis2', addMember('Relevo')));
+  assert.match((await run('calderos-disponibles')).content, /Ámbar.*martes/);
+  assert.match((await run('calderos-asignar', { ...third, usuario: id })).content, /2\/2/);
+  await run('calderos-quitar', third);
+  assert.match((await run('calderos-disponibles')).content, /Ámbar.*martes/);
+});
+
+test('dos selectores abiertos a la vez no permiten pasar de dos turnos', async () => {
+  addMember('Suplente');
+  setCauldronAssignment(guildId, 'thursday', 'frascos', 'Suplente');
+  const first = pick(await run('calderos-asignar', monday('potis2')), 'Suplente');
+  const second = pick(await run('calderos-asignar', { dia: 'tuesday', tipo: 'potis' }), 'Suplente');
+  const results = await Promise.all([run(null, {}, first), run(null, {}, second)]);
+  assert.equal(results.filter((reply) => reply.content.includes('ha cambiado')).length, 1);
+  assert.equal(edits.length, 1);
+  assert.equal(getCauldronAssignments(guildId).filter((row) => row.character_name === 'Suplente').length, 2);
+});
+
+test('respeta turnos anteriores y cuenta cada caldero incluso si coinciden en un día', async () => {
+  const id = addMember('Anterior');
+  setCauldronAssignment(guildId, 'thursday', 'frascos', 'Anterior');
+  setCauldronAssignment(guildId, 'thursday', 'potis', 'Anterior');
+  assert.doesNotMatch((await run('calderos-disponibles')).content, /Anterior/);
+  assert.match((await run('calderos-asignar', monday('potis2', id))).content, /máximo de 2/);
+  assert.equal(getCauldronAssignments(guildId).filter((row) => row.character_name === 'Anterior').length, 2);
   assert.equal(edits.length, 0);
 });
 

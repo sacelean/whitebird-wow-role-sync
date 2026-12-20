@@ -1,5 +1,5 @@
 import { ActionRowBuilder, PermissionFlagsBits, StringSelectMenuBuilder } from 'discord.js';
-import { cauldronSlots, dutiesFor, findCauldronAssignee, raidDays } from './cauldrons.js';
+import { cauldronSlots, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
 
 export const pickerPrefix = 'wow-calderos:';
 
@@ -28,7 +28,7 @@ export async function findCandidates(guild, config, links, assignments, weekday)
   for (const link of links) {
     if (!findCauldronAssignee(links, link.character_name)) continue;
     const duties = dutiesFor(assignments, link);
-    if (weekday ? duties.some((item) => item.weekday === weekday) : duties.length) continue;
+    if (duties.length >= weeklyCauldronLimit || duties.some((item) => item.weekday === weekday)) continue;
     eligible.push({ link, duties });
   }
   for (let i = 0; i < eligible.length; i += 4) {
@@ -48,29 +48,29 @@ export async function findCandidates(guild, config, links, assignments, weekday)
 
 function dutySummary(duties) {
   if (!duties.length) return 'Sin turno semanal';
-  const days = Object.keys(raidDays).filter((day) => duties.some((duty) => duty.weekday === day));
-  return 'Ya cubre ' + days.map((day) => raidDays[day].toLowerCase()).join(', ');
+  const { weekday, cauldron_type } = duties[0];
+  return `Ya cubre el ${(raidDays[weekday] || weekday).toLowerCase()} (${cauldronSlots[cauldron_type]?.label || cauldron_type})`;
 }
 
-// Keep the menu tied to the exact days the officer saw, including changes with the same workload.
-export function dutyDays(duties) {
-  return Object.keys(raidDays).map((day) => duties.filter((item) => item.weekday === day).length).join('');
+// Invalidate a menu if the day or cauldron shown to the officer has changed.
+export function dutyKey(duties) {
+  return duties.map((item) => `${item.weekday}-${item.cauldron_type}`).join(',') || 'free';
 }
 
 export function candidatePages({ candidates, failed }, { weekday, type, current, officerId }) {
   const title = type ? `**${raidDays[weekday]} · ${cauldronSlots[type].label}**\nResponsable actual · ${current || 'Sin asignar'}`
-    : weekday ? `**Alquimistas sin turno el ${raidDays[weekday].toLowerCase()}**` : '**Alquimistas sin turno semanal**';
+    : weekday ? `**Alquimistas disponibles el ${raidDays[weekday].toLowerCase()}**` : '**Alquimistas disponibles esta semana**';
   const pages = [];
   // A page fits in a Discord message and one select menu, even with long mentions.
   for (let i = 0; i < Math.max(1, candidates.length); i += 20) {
     const group = candidates.slice(i, i + 20);
     const lines = [title];
     if (failed) lines.push(`⚠️ Lista parcial. Vinculaciones sin comprobar · ${failed}`);
-    if (!group.length) lines.push('No he encontrado alquimistas disponibles con ambos roles, main único y canal Raider accesible.');
+    if (!group.length) lines.push(`No he encontrado alquimistas disponibles. El máximo es de ${weeklyCauldronLimit} calderos por semana, uno por día.`);
     let lastGroup;
     for (const { link, duties } of group) {
-      const heading = duties.length ? 'Con turno en otros días' : 'Sin turno semanal';
-      if (weekday && lastGroup !== heading) lines.push('', `**${heading}**`);
+      const heading = duties.length ? 'Pueden cubrir un segundo turno' : 'Sin turno semanal';
+      if (lastGroup !== heading) lines.push('', `**${heading} · ${duties.length}/${weeklyCauldronLimit}**`);
       lastGroup = heading;
       lines.push(`• ${link.character_name} · <@${link.user_id}>${duties.length ? ' · ' + dutySummary(duties) : ''}`);
     }
@@ -82,8 +82,8 @@ export function candidatePages({ candidates, failed }, { weekday, type, current,
         .setPlaceholder(`Asignar ${cauldronSlots[type].label} · ${raidDays[weekday]}`)
         .addOptions(group.map(({ link, duties }) => ({
           label: link.character_name,
-          description: dutySummary(duties),
-          value: `${link.user_id}:${link.character_name}:${dutyDays(duties)}`
+          description: `${duties.length}/${weeklyCauldronLimit} · ${dutySummary(duties)}`,
+          value: `${link.user_id}:${link.character_name}:${dutyKey(duties)}`
         })));
       components.push(new ActionRowBuilder().addComponents(menu));
     } else if (group.length) {

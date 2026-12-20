@@ -66,7 +66,7 @@ const commands = [
     .addUserOption((option) => option.setName('usuario').setDescription('Deja este campo vacío para elegir un alquimista del roster')),
   new SlashCommandBuilder()
     .setName('calderos-disponibles')
-    .setDescription('Lista en privado los alquimistas del roster sin turno semanal o libres ese día (oficiales)')
+    .setDescription('Lista en privado los alquimistas del roster con cero o un turno semanal (oficiales)')
     .addStringOption(dayOption),
   new SlashCommandBuilder()
     .setName('calderos-quitar')

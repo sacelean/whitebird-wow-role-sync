@@ -2,6 +2,8 @@ export const raidDays = {
   monday: 'Lunes', tuesday: 'Martes', wednesday: 'Miércoles', thursday: 'Jueves'
 };
 
+export const weeklyCauldronLimit = 2;
+
 // Keep the original SQLite keys for existing schedules and read-only consumers.
 export const cauldronSlots = {
   potis: { label: 'Potis 1', reminder: 'caldero de pociones' },

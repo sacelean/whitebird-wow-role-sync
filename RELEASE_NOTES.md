@@ -1,5 +1,10 @@
 # Release notes — Whitebird WoW Role Sync
 
+## 2026-12-20 · Hasta dos calderos por semana
+
+- Cada alquimista puede cubrir hasta dos calderos semanales en días distintos. Se mantienen los turnos actuales.
+- `/calderos-disponibles` y el selector de oficiales muestran primero a quienes no tienen turno (0/2) y después a quienes pueden asumir un segundo (1/2). Al llegar a 2/2, vuelven a aparecer cuando se libera uno de sus turnos.
+
 ## 2026-12-20 · Segundo caldero de potis y relevos
 
 - Los días que haga falta podremos repartir dos calderos de potis y uno de frascos entre tres personas. El reparto solo muestra los calderos con responsable y oculta los días vacíos. Se mantienen los turnos actuales y los avisos de las 22:00 en cada canal Raider.
