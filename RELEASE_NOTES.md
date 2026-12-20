@@ -2,7 +2,7 @@
 
 ## 2026-12-20 · Segundo caldero de potis y relevos
 
-- Los días que haga falta podremos repartir dos calderos de potis y uno de frascos entre tres personas. Se mantienen los turnos actuales y los avisos de las 22:00 en cada canal Raider.
+- Los días que haga falta podremos repartir dos calderos de potis y uno de frascos entre tres personas. El reparto solo muestra los calderos con responsable y oculta los días vacíos. Se mantienen los turnos actuales y los avisos de las 22:00 en cada canal Raider.
 - Los oficiales pueden usar `/calderos-disponibles` para consultar qué alquimistas del roster están libres. Con `/calderos-asignar` sin usuario se puede elegir un relevo en privado. Para volver a un solo caldero de potis, basta con quitar el turno **Potis 2** con `/calderos-quitar`.
 
 ## 2026-11-15 · Protección de nuevos reclutas

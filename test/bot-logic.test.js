@@ -292,7 +292,8 @@ test('panel muestra una mención de rol real y las asignaciones del día', () =>
   assert.match(content, new RegExp(`<@&${roleIds.alchemy}>`));
   assert.match(content, /🧪 Potis: Asherrna/);
   assert.match(content, /🧴 Frascos: Yaihy/);
-  assert.match(content, /🗓️ \*\*Jueves\*\*/);
+  assert.match(content, /🗓️ \*\*Lunes\*\*/);
+  assert.doesNotMatch(content, /Martes|Miércoles|Jueves|Potis 2|Sin asignar/);
   assert.throws(() => renderCauldronSchedule([], 'Alquimista'), /WOW_PROFESSION_ROLE_IDS/);
 });
 

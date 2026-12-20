@@ -141,6 +141,29 @@ test('mantiene el reparto previo, avisa a tres personas y quita solo Potis 2 del
   assert.equal(getCauldronAssignments('other')[0].character_name, 'Otro');
 });
 
+test('el mensaje público y la vista privada solo muestran los puestos y días con responsable', async () => {
+  const checkPanel = async (rows) => {
+    const content = edits.at(-1).content;
+    assert.equal((await run('calderos-ver')).content, content);
+    assert.deepEqual(content.split('\n').filter((line) => /^[🧪🧴]/u.test(line)), rows);
+    assert.doesNotMatch(content, /Sin asignar|Martes|Miércoles|Jueves/);
+    assert.equal(content.includes('Lunes'), rows.length > 0);
+    assert.equal(content.includes('Todavía no hay calderos asignados.'), rows.length === 0);
+  };
+  await run('calderos-asignar', monday('potis2', addMember('Dos')));
+  await checkPanel(['🧪 Potis 1: Uno', '🧪 Potis 2: Dos', '🧴 Frascos: Titular']);
+  await run('calderos-quitar', monday('potis2'));
+  await checkPanel(['🧪 Potis: Uno', '🧴 Frascos: Titular']);
+  await run('calderos-quitar', monday('potis'));
+  await checkPanel(['🧴 Frascos: Titular']);
+  await run('calderos-asignar', monday('potis2', addMember('Suplente')));
+  await checkPanel(['🧪 Potis 2: Suplente', '🧴 Frascos: Titular']);
+  await run('calderos-quitar', monday('frascos'));
+  await checkPanel(['🧪 Potis 2: Suplente']);
+  await run('calderos-quitar', monday('potis2'));
+  await checkPanel([]);
+});
+
 test('filtra por ambos roles, main único y canal accesible, y separa libres de suplentes', async () => {
   addMember('Zeta');
   addMember('Ámbar');

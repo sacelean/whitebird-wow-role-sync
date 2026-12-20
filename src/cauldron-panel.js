@@ -4,16 +4,21 @@ export function renderCauldronSchedule(assignments, alchemyRoleId) {
   if (!/^\d{15,22}$/.test(String(alchemyRoleId || ''))) {
     throw new Error('Configura el rol de Alquimista como "Alchemy" en WOW_PROFESSION_ROLE_IDS para mencionarlo en el reparto.');
   }
-  const byDay = new Map(assignments.map((item) => [`${item.weekday}:${item.cauldron_type}`, item.character_name]));
+  const byDay = new Map(assignments.map((item) => [`${item.weekday}:${item.cauldron_type}`, item.character_name?.trim()]));
   const lines = ['📦 **REPARTO DE CALDEROS** 📦', `<@&${alchemyRoleId}>`];
+  const days = [];
   for (const [key, label] of Object.entries(raidDays)) {
-    lines.push('', `🗓️ **${label}**`);
+    const first = byDay.get(`${key}:potis`);
     const second = byDay.get(`${key}:potis2`);
-    lines.push(`🧪 ${second ? cauldronSlots.potis.label : 'Potis'}: ${byDay.get(`${key}:potis`) || 'Sin asignar'}`);
-    if (second) lines.push(`🧪 ${cauldronSlots.potis2.label}: ${second}`);
-    lines.push(`🧴 Frascos: ${byDay.get(`${key}:frascos`) || 'Sin asignar'}`);
+    const flasks = byDay.get(`${key}:frascos`);
+    if (!first && !second && !flasks) continue;
+    days.push('', `🗓️ **${label}**`);
+    if (first) days.push(`🧪 ${second ? cauldronSlots.potis.label : 'Potis'}: ${first}`);
+    if (second) days.push(`🧪 ${cauldronSlots.potis2.label}: ${second}`);
+    if (flasks) days.push(`🧴 ${cauldronSlots.frascos.label}: ${flasks}`);
   }
-  lines.push('', '⚠️ Recordad tener los calderos preparados antes de la raid para evitar prisas de última hora. ¡Gracias por colaborar! 💜');
+  if (!days.length) return [...lines, '', 'Todavía no hay calderos asignados.'].join('\n');
+  lines.push(...days, '', '⚠️ Recordad tener los calderos preparados antes de la raid para evitar prisas de última hora. ¡Gracias por colaborar! 💜');
   return lines.join('\n');
 }
 

@@ -145,7 +145,7 @@ El bot guarda las asignaciones semanales en SQLite. Al iniciar por primera vez p
 | Miércoles | Zness | Sacelean |
 | Jueves | Darkmur | TheAngel |
 
-Cada día de raid admite **Potis 1**, **Potis 2** y **Frascos**. El reparto se repite semanalmente hasta que un oficial lo cambie. La asignación anterior de Potis ocupa el primer puesto. El segundo es opcional y solo aparece en el panel cuando tiene responsable.
+Cada día de raid admite **Potis 1**, **Potis 2** y **Frascos**. El reparto se repite semanalmente hasta que un oficial lo cambie. La asignación anterior de Potis ocupa el primer puesto. El segundo es opcional. Tanto el panel público como `/calderos-ver` muestran solo los calderos con responsable y ocultan los días vacíos. Si retiras el último turno de la semana, el mensaje indica que todavía no hay calderos asignados.
 
 | Acción | Comando |
 |---|---|
