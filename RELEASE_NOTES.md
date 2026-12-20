@@ -2,7 +2,7 @@
 
 ## 2026-12-20 · Hasta dos calderos por semana
 
-- Cada alquimista puede cubrir hasta dos calderos semanales en días distintos. Se mantienen los turnos actuales.
+- Cada alquimista puede cubrir hasta dos calderos por semana, incluso el mismo día. Si llevas las dos potis o combinas potis y frascos en una misma raid, recibirás un único aviso con los dos encargos. Se mantienen los turnos actuales.
 - `/calderos-disponibles` y el selector de oficiales muestran primero a quienes no tienen turno (0/2) y después a quienes pueden asumir un segundo (1/2). Al llegar a 2/2, vuelven a aparecer cuando se libera uno de sus turnos.
 
 ## 2026-12-20 · Segundo caldero de potis y relevos

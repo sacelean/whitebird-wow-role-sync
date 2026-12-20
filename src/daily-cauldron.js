@@ -20,6 +20,16 @@ export function buildDailyCauldronReminders(assignments, links, weekday) {
   return { reminders: [...byUser.values()], unmatched };
 }
 
+export function formatCauldronReminder(types) {
+  const potions = [cauldronSlots.potis.reminder, cauldronSlots.potis2.reminder];
+  const bothPotions = potions.every((type) => types.includes(type));
+  const other = bothPotions ? types.filter((type) => !potions.includes(type)) : types;
+  const duties = other.map((type) => `el ${type}`);
+  if (bothPotions) duties.unshift('los dos calderos de pociones');
+  const reminder = types.length > 1 ? 'tenerlos preparados' : 'tenerlo preparado';
+  return `Hoy te toca llevar ${duties.join(' y ')}. Recuerda ${reminder} antes de la raid.`;
+}
+
 export function nextDailyRun(hour, timeZone, now = Date.now()) {
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone,

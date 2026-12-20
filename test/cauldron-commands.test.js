@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Client, Events, MessageFlags, REST } from 'discord.js';
-import { buildDailyCauldronReminders } from '../src/daily-cauldron.js';
+import { buildDailyCauldronReminders, formatCauldronReminder } from '../src/daily-cauldron.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'whitebird-calderos-'));
 const guildId = '100000000000001';
@@ -184,7 +184,7 @@ test('filtra por ambos roles, main único y canal accesible, y separa libres de 
   assert.deepEqual(free.allowedMentions, { parse: [] });
   const day = await run('calderos-disponibles', { dia: 'monday' });
   assert.match(day.content, /Zeta[\s\S]*Ámbar.*martes/);
-  assert.doesNotMatch(day.content, /Uno|Titular/);
+  assert.match(day.content, /Ámbar[\s\S]*Ya cubren un caldero ese día[\s\S]*Titular.*lunes[\s\S]*Uno.*lunes/);
   assert.deepEqual(day.components, []);
   assert.equal(edits.length, 0);
 });
@@ -214,7 +214,7 @@ test('añade Potis 2 desde el menú y conserva la asignación aunque falte el pa
   assert.match(result.content, /Cambio guardado.*calderos-publicar/);
   assert.equal(owner('potis2'), 'Suplente');
   assert.match((await run('calderos-disponibles')).content, /Suplente.*lunes.*Potis 2/);
-  assert.doesNotMatch((await run('calderos-disponibles', { dia: 'monday' })).content, /Suplente/);
+  assert.match((await run('calderos-disponibles', { dia: 'monday' })).content, /Suplente.*lunes.*Potis 2/);
   assert.equal(edits.length, 0);
 });
 
@@ -294,15 +294,46 @@ test('detecta el cambio de día de un suplente con el mismo número de turnos', 
   assert.equal(edits.length, 0);
 });
 
-test('bloquea duplicados diarios, vínculos ambiguos y turnos desconocidos', async () => {
+test('permite las dos potis el mismo día, agrupa el aviso y rechaza el tercero', async () => {
   const id = addMember('Otro');
   await run('calderos-asignar', monday('potis2', id));
-  assert.match((await run('calderos-asignar', monday('potis', id))).content, /ya lleva/);
-  assert.match((await run('calderos-asignar', monday('frascos', id))).content, /ya lleva/);
+  assert.match((await run('calderos-asignar', monday('potis', id))).content, /2\/2/);
+  assert.match(edits[1].content, /Potis 1: Otro\n🧪 Potis 2: Otro/);
+  assert.match((await run('calderos-asignar', monday('potis2', id))).content, /ya está asignado/);
+  assert.match((await run('calderos-asignar', monday('frascos', id))).content, /máximo de 2/);
+  assert.equal(owner('frascos'), 'Titular');
+  const { reminders } = buildDailyCauldronReminders(getCauldronAssignments(guildId), getWowLinks(guildId), 'monday');
+  const mine = reminders.filter(({ link }) => link.user_id === id);
+  assert.equal(mine.length, 1);
+  assert.match(formatCauldronReminder(mine[0].types), /los dos calderos de pociones.*tenerlos preparados/);
+  assert.doesNotMatch((await run('calderos-disponibles')).content, /Otro/);
+  assert.equal(edits.length, 2);
+});
+
+test('ofrece a quien ya lleva frascos para Potis 2 y no lo ofrece para su propio puesto', async () => {
+  const existing = await run('calderos-asignar', monday('frascos'));
+  assert.ok(!existing.components[0].toJSON().components[0].options.some((item) => item.label === 'Titular'));
+  const page = await run('calderos-asignar', monday('potis2'));
+  assert.match(page.content, /Ya cubren un caldero ese día[\s\S]*Titular.*lunes.*Frascos/);
+  const result = await run(null, {}, pick(page, 'Titular'));
+  assert.match(result.content, /2\/2/);
+  const { reminders } = buildDailyCauldronReminders(getCauldronAssignments(guildId), getWowLinks(guildId), 'monday');
+  assert.equal(reminders.length, 2);
+  const combined = reminders.find(({ link }) => link.character_name === 'Titular');
+  assert.match(formatCauldronReminder(combined.types), /el caldero de frascos y el segundo caldero de pociones.*tenerlos preparados/);
+  const single = reminders.find(({ link }) => link.character_name === 'Uno');
+  assert.match(formatCauldronReminder(single.types), /el caldero de pociones.*tenerlo preparado/);
+  assert.doesNotMatch((await run('calderos-disponibles', { dia: 'monday' })).content, /Titular/);
+  await run('calderos-quitar', monday('frascos'));
+  assert.match((await run('calderos-disponibles')).content, /Titular.*lunes.*Potis 2/);
+});
+
+test('bloquea vínculos ambiguos y turnos desconocidos', async () => {
+  const id = addMember('Otro');
   addMember('Otro', undefined, 'canal', 'zuljin');
   assert.match((await run('calderos-asignar', { dia: 'tuesday', tipo: 'potis', usuario: id })).content, /único/);
   assert.match((await run('calderos-quitar', monday('otro'))).content, /Elige/);
-  assert.equal(edits.length, 1);
+  assert.equal(edits.length, 0);
 });
 
 test('protege consultas, escrituras y selector por servidor, oficial y autor', async () => {
@@ -321,6 +352,8 @@ test('protege consultas, escrituras y selector por servidor, oficial y autor', a
 });
 
 test('sin candidatos o con errores de Discord no ofrece opciones falsas', async () => {
+  setCauldronAssignment(guildId, 'tuesday', 'potis', 'Uno');
+  setCauldronAssignment(guildId, 'tuesday', 'frascos', 'Titular');
   const empty = await run('calderos-asignar', monday('potis2'));
   assert.deepEqual(empty.components, []);
   assert.match(empty.content, /No he encontrado/);
@@ -345,5 +378,5 @@ test('divide listas largas en menús privados sin perder candidatos', async () =
     assert.ok(menu.options.length <= 25);
     return menu.options.map((option) => option.value);
   });
-  assert.equal(new Set(values).size, 32);
+  assert.equal(new Set(values).size, 34);
 });

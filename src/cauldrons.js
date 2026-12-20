@@ -23,3 +23,7 @@ export function dutiesFor(assignments, link) {
   const name = characterKey(link.character_name);
   return assignments.filter((item) => characterKey(item.character_name) === name);
 }
+
+export function coversSlot(duties, weekday, type) {
+  return duties.some((item) => item.weekday === weekday && item.cauldron_type === type);
+}

@@ -1,5 +1,5 @@
 import { ActionRowBuilder, PermissionFlagsBits, StringSelectMenuBuilder } from 'discord.js';
-import { cauldronSlots, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
+import { cauldronSlots, coversSlot, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
 
 export const pickerPrefix = 'wow-calderos:';
 
@@ -21,14 +21,14 @@ export async function canCoverCauldron(guild, link, { rosterRoleId, professionRo
     ?.has(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages));
 }
 
-export async function findCandidates(guild, config, links, assignments, weekday) {
+export async function findCandidates(guild, config, links, assignments, weekday, type) {
   const candidates = [];
   let failed = 0;
   const eligible = [];
   for (const link of links) {
     if (!findCauldronAssignee(links, link.character_name)) continue;
     const duties = dutiesFor(assignments, link);
-    if (duties.length >= weeklyCauldronLimit || duties.some((item) => item.weekday === weekday)) continue;
+    if (duties.length >= weeklyCauldronLimit || coversSlot(duties, weekday, type)) continue;
     eligible.push({ link, duties });
   }
   for (let i = 0; i < eligible.length; i += 4) {
@@ -42,6 +42,7 @@ export async function findCandidates(guild, config, links, assignments, weekday)
     }));
   }
   candidates.sort((a, b) => a.duties.length - b.duties.length ||
+    Number(a.duties[0]?.weekday === weekday) - Number(b.duties[0]?.weekday === weekday) ||
     a.link.character_name.localeCompare(b.link.character_name, 'es'));
   return { candidates, failed };
 }
@@ -66,10 +67,11 @@ export function candidatePages({ candidates, failed }, { weekday, type, current,
     const group = candidates.slice(i, i + 20);
     const lines = [title];
     if (failed) lines.push(`⚠️ Lista parcial. Vinculaciones sin comprobar · ${failed}`);
-    if (!group.length) lines.push(`No he encontrado alquimistas disponibles. El máximo es de ${weeklyCauldronLimit} calderos por semana, uno por día.`);
+    if (!group.length) lines.push(`No he encontrado alquimistas disponibles. El máximo es de ${weeklyCauldronLimit} calderos por semana.`);
     let lastGroup;
     for (const { link, duties } of group) {
-      const heading = duties.length ? 'Pueden cubrir un segundo turno' : 'Sin turno semanal';
+      const heading = !duties.length ? 'Sin turno semanal'
+        : duties[0].weekday === weekday ? 'Ya cubren un caldero ese día' : 'Pueden cubrir un segundo turno';
       if (lastGroup !== heading) lines.push('', `**${heading} · ${duties.length}/${weeklyCauldronLimit}**`);
       lastGroup = heading;
       lines.push(`• ${link.character_name} · <@${link.user_id}>${duties.length ? ' · ' + dutySummary(duties) : ''}`);

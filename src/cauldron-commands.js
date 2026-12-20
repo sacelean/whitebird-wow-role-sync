@@ -1,6 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import { getCauldronAssignments, getWowLink, getWowLinks, removeCauldronAssignment, setCauldronAssignment } from './database.js';
-import { cauldronSlots, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
+import { cauldronSlots, coversSlot, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
 import { candidatePages, canCoverCauldron, checkCandidateRoles, dutyKey, findCandidates } from './cauldron-candidates.js';
 
 const privateReply = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
@@ -15,7 +15,7 @@ async function showCandidates(interaction, config, weekday, type) {
   const error = await checkCandidateRoles(guild, config);
   if (error) return interaction.editReply(error);
   const assignments = getCauldronAssignments(guild.id);
-  const result = await findCandidates(guild, config, getWowLinks(guild.id), assignments, weekday);
+  const result = await findCandidates(guild, config, getWowLinks(guild.id), assignments, weekday, type);
   const pages = candidatePages(result, {
     weekday, type, current: currentOwner(assignments, weekday, type), officerId: interaction.user.id
   });
@@ -91,9 +91,7 @@ export async function handleCauldronCommand(interaction, { getConfig, updatePane
     const duties = dutiesFor(assignments, link);
     if (choosing && ((current || '') !== previous || link.character_name !== expectedName ||
       link.raider_channel_id !== checkedLink.raider_channel_id || dutyKey(duties) !== expectedDuties)) return reply(stale);
-    const sameDay = duties.find((item) => item.weekday === weekday);
-    if (sameDay?.cauldron_type === type) return reply(`${label} ya está asignado a **${link.character_name}**.`);
-    if (sameDay) return reply(`**${link.character_name}** ya lleva **${cauldronSlots[sameDay.cauldron_type].label}** ese día. Elige a otra persona.`);
+    if (coversSlot(duties, weekday, type)) return reply(`${label} ya está asignado a **${link.character_name}**.`);
     if (duties.length >= weeklyCauldronLimit) {
       return reply(`**${link.character_name}** ya ha alcanzado el máximo de ${weeklyCauldronLimit} calderos semanales. Elige a otra persona o libera uno de sus turnos.`);
     }
