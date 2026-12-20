@@ -1,19 +1,24 @@
-const weekdays = [
-  ['monday', 'Lunes'], ['tuesday', 'Martes'], ['wednesday', 'Miércoles'], ['thursday', 'Jueves']
-];
+import { cauldronSlots, raidDays } from './cauldrons.js';
 
 export function renderCauldronSchedule(assignments, alchemyRoleId) {
   if (!/^\d{15,22}$/.test(String(alchemyRoleId || ''))) {
     throw new Error('Configura el rol de Alquimista como "Alchemy" en WOW_PROFESSION_ROLE_IDS para mencionarlo en el reparto.');
   }
-  const byDay = new Map(assignments.map((item) => [`${item.weekday}:${item.cauldron_type}`, item.character_name]));
+  const byDay = new Map(assignments.map((item) => [`${item.weekday}:${item.cauldron_type}`, item.character_name?.trim()]));
   const lines = ['📦 **REPARTO DE CALDEROS** 📦', `<@&${alchemyRoleId}>`];
-  for (const [key, label] of weekdays) {
-    lines.push('', `🗓️ **${label}**`);
-    lines.push(`🧪 Potis: ${byDay.get(`${key}:potis`) || 'Sin asignar'}`);
-    lines.push(`🧴 Frascos: ${byDay.get(`${key}:frascos`) || 'Sin asignar'}`);
+  const days = [];
+  for (const [key, label] of Object.entries(raidDays)) {
+    const first = byDay.get(`${key}:potis`);
+    const second = byDay.get(`${key}:potis2`);
+    const flasks = byDay.get(`${key}:frascos`);
+    if (!first && !second && !flasks) continue;
+    days.push('', `🗓️ **${label}**`);
+    if (first) days.push(`🧪 ${second ? cauldronSlots.potis.label : 'Potis'}: ${first}`);
+    if (second) days.push(`🧪 ${cauldronSlots.potis2.label}: ${second}`);
+    if (flasks) days.push(`🧴 ${cauldronSlots.frascos.label}: ${flasks}`);
   }
-  lines.push('', '⚠️ Recordad tener los calderos preparados antes de la raid para evitar prisas de última hora. ¡Gracias por colaborar! 💜');
+  if (!days.length) return [...lines, '', 'Todavía no hay calderos asignados.'].join('\n');
+  lines.push(...days, '', '⚠️ Recordad tener los calderos preparados antes de la raid para evitar prisas de última hora. ¡Gracias por colaborar! 💜');
   return lines.join('\n');
 }
 
@@ -22,8 +27,8 @@ export async function updateCauldronPanel(guild, { getPanel, getAssignments, set
   if (!panel) return false;
   const channel = await guild.channels.fetch(panel.channel_id).catch(() => null);
   if (!channel?.isTextBased()) return false;
-  const content = renderCauldronSchedule(getAssignments(guild.id), alchemyRoleId);
   let message = await channel.messages.fetch(panel.message_id).catch(() => null);
+  const content = renderCauldronSchedule(getAssignments(guild.id), alchemyRoleId);
   if (message) {
     try {
       await message.edit({ content, allowedMentions: { parse: [] } });

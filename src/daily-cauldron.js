@@ -1,15 +1,7 @@
-const cauldronTypes = { potis: 'caldero de pociones', frascos: 'caldero de frascos' };
-
-const comparableCharacterName = (name) => String(name || '').normalize('NFC').toLocaleLowerCase('es-ES').replace(/\s+/g, '');
+import { cauldronSlots, findCauldronAssignee } from './cauldrons.js';
 
 export function getGuildWeekday(timeZone, now = Date.now()) {
   return new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long' }).format(new Date(now)).toLowerCase();
-}
-
-function findCauldronAssignee(links, characterName) {
-  const key = comparableCharacterName(characterName);
-  const matches = links.filter((link) => comparableCharacterName(link.character_name) === key);
-  return matches.length === 1 && matches[0].raider_channel_id ? matches[0] : null;
 }
 
 export function buildDailyCauldronReminders(assignments, links, weekday) {
@@ -22,7 +14,7 @@ export function buildDailyCauldronReminders(assignments, links, weekday) {
       continue;
     }
     const current = byUser.get(link.user_id) || { link, types: [] };
-    current.types.push(cauldronTypes[assignment.cauldron_type] || `caldero de ${assignment.cauldron_type}`);
+    current.types.push(cauldronSlots[assignment.cauldron_type]?.reminder || `caldero de ${assignment.cauldron_type}`);
     byUser.set(link.user_id, current);
   }
   return { reminders: [...byUser.values()], unmatched };

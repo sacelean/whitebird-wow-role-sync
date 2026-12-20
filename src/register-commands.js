@@ -1,10 +1,16 @@
 import 'dotenv/config';
 import { ChannelType, REST, Routes, SlashCommandBuilder } from 'discord.js';
+import { cauldronSlots, raidDays } from './cauldrons.js';
 
 const token = process.env.DISCORD_TOKEN;
 const clientId = process.env.DISCORD_CLIENT_ID;
 const guildId = process.env.DISCORD_GUILD_ID;
 if (!token || !clientId || !guildId) throw new Error('Configura DISCORD_TOKEN, DISCORD_CLIENT_ID y DISCORD_GUILD_ID en .env.');
+
+const dayOption = (option) => option.setName('dia').setDescription('Día de raid')
+  .addChoices(...Object.entries(raidDays).map(([value, name]) => ({ name, value })));
+const slotOption = (option) => option.setName('tipo').setDescription('Caldero del reparto semanal').setRequired(true)
+  .addChoices(...Object.entries(cauldronSlots).map(([value, { label }]) => ({ name: label, value })));
 
 const commands = [
   new SlashCommandBuilder()
@@ -54,15 +60,19 @@ const commands = [
     .setDescription('Muestra vinculaciones guardadas y personajes sin vincular (oficiales)'),
   new SlashCommandBuilder()
     .setName('calderos-asignar')
-    .setDescription('Cambia quién lleva cada caldero y actualiza el reparto público (oficiales)')
-    .addStringOption((option) => option.setName('dia').setDescription('Día de raid').setRequired(true).addChoices(
-      { name: 'Lunes', value: 'monday' }, { name: 'Martes', value: 'tuesday' },
-      { name: 'Miércoles', value: 'wednesday' }, { name: 'Jueves', value: 'thursday' }
-    ))
-    .addStringOption((option) => option.setName('tipo').setDescription('Caldero asignado').setRequired(true).addChoices(
-      { name: 'Potis', value: 'potis' }, { name: 'Frascos', value: 'frascos' }
-    ))
-    .addUserOption((option) => option.setName('usuario').setDescription('Miembro asignado al caldero').setRequired(true)),
+    .setDescription('Asigna un caldero semanal o elige entre los alquimistas disponibles (oficiales)')
+    .addStringOption((option) => dayOption(option).setRequired(true))
+    .addStringOption(slotOption)
+    .addUserOption((option) => option.setName('usuario').setDescription('Deja este campo vacío para elegir un alquimista del roster')),
+  new SlashCommandBuilder()
+    .setName('calderos-disponibles')
+    .setDescription('Lista en privado los alquimistas del roster sin turno semanal o libres ese día (oficiales)')
+    .addStringOption(dayOption),
+  new SlashCommandBuilder()
+    .setName('calderos-quitar')
+    .setDescription('Quita una asignación semanal y actualiza el reparto público (oficiales)')
+    .addStringOption((option) => dayOption(option).setRequired(true))
+    .addStringOption(slotOption),
   new SlashCommandBuilder()
     .setName('calderos-publicar')
     .setDescription('Publica o mueve el mensaje de reparto de calderos (oficiales)')
