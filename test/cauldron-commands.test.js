@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, mock, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { Client, Events, MessageFlags, REST } from 'discord.js';
+import { buildDailyCauldronReminders } from '../src/daily-cauldron.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'whitebird-calderos-'));
+const guildId = '100000000000001';
+const roster = '100000000000002';
+const alchemy = '100000000000003';
+const officer = '100000000000004';
+Object.assign(process.env, {
+  DATABASE_PATH: join(dir, 'test.sqlite'),
+  DISCORD_GUILD_ID: guildId, DISCORD_CLIENT_ID: '100000000000005', DISCORD_TOKEN: 'test',
+  OFFICER_ROLE_IDS: officer, BLIZZARD_CLIENT_ID: 'test', BLIZZARD_CLIENT_SECRET: 'test',
+  WOW_REGION: 'eu', WOW_LOCALE: 'en_US', WOW_GUILD_REALM_SLUG: 'sanguino', WOW_GUILD_SLUG: 'whitebird',
+  WOW_RANK_ROLE_IDS: '{}', WOW_ROSTER_ROLE_ID: roster, WOW_PROFESSION_ROLE_IDS: JSON.stringify({ Alchemy: alchemy })
+});
+
+const { db, saveWowLink, setCauldronAssignment, getCauldronAssignments, getWowLinks, setCauldronPanel } = await import('../src/database.js');
+
+// Capture the actual command schema and dispatch without registering or connecting to Discord.
+let commands, dispatch;
+const put = mock.method(REST.prototype, 'put', async (_, { body }) => { commands = body; });
+const login = mock.method(Client.prototype, 'login', async function () {
+  [dispatch] = this.listeners(Events.InteractionCreate);
+});
+const registrationLog = mock.method(console, 'log', () => {});
+try {
+  await import('../src/register-commands.js');
+  await import('../src/index.js');
+} finally {
+  registrationLog.mock.restore();
+  put.mock.restore();
+  login.mock.restore();
+}
+after(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const members = new Map();
+const edits = [];
+const guild = {
+  id: guildId,
+  roles: { fetch: async () => new Set([roster, alchemy]) },
+  members: {
+    me: {},
+    fetch: async ({ user, force }) => {
+      assert.equal(force, true);
+      const member = members.get(user);
+      if (member instanceof Error) throw member;
+      return member;
+    }
+  },
+  channels: {
+    fetch: async (id) => ({
+      id, isTextBased: () => true, permissionsFor: () => ({ has: () => id !== 'blocked' }),
+      messages: { fetch: async () => ({ edit: async (payload) => edits.push(payload) }) }
+    })
+  }
+};
+
+function addMember(name, roles = [roster, alchemy], channel = 'raider', realm = 'sanguino') {
+  const id = String(200000000000000 + members.size);
+  saveWowLink(guildId, id, name, realm, channel);
+  members.set(id, { user: { bot: false }, roles: { cache: new Set(roles) } });
+  return id;
+}
+
+function request(commandName, options = {}, overrides = {}) {
+  const replies = [];
+  const record = (value) => replies.push(typeof value === 'string' ? { content: value } : value);
+  return {
+    commandName, guildId, guild, replies,
+    user: { id: 'moderator' }, member: { roles: { cache: new Set([officer]) } },
+    options: {
+      getString: (name) => options[name] ?? null,
+      getUser: () => options.usuario ? { id: options.usuario } : null
+    },
+    isStringSelectMenu: () => !commandName, isChatInputCommand: () => Boolean(commandName),
+    isButton: () => false, isModalSubmit: () => false,
+    deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
+    deferUpdate: async () => {}, editReply: record, reply: record, followUp: record,
+    ...overrides
+  };
+}
+
+async function run(command, options, overrides) {
+  const interaction = request(command, options, overrides);
+  await dispatch(interaction);
+  return interaction.replies[0];
+}
+
+function pick(page, label) {
+  const menu = page.components[0].toJSON().components[0];
+  return { customId: menu.custom_id, values: [menu.options.find((item) => item.label === label).value] };
+}
+
+const monday = (tipo, usuario) => ({ dia: 'monday', tipo, usuario });
+const owner = (slot) => getCauldronAssignments(guildId).find((row) => row.weekday === 'monday' && row.cauldron_type === slot)?.character_name;
+
+beforeEach(() => {
+  db.exec('DELETE FROM wow_links; DELETE FROM wow_cauldron_assignments; DELETE FROM wow_cauldron_panels');
+  members.clear();
+  edits.length = 0;
+  setCauldronPanel(guildId, 'public', 'panel');
+  setCauldronAssignment(guildId, 'monday', 'potis', 'Uno');
+  setCauldronAssignment(guildId, 'monday', 'frascos', 'Titular');
+  addMember('Uno');
+  addMember('Titular');
+});
+
+test('registra los tres turnos y permite elegir un relevo sin indicar usuario', () => {
+  const byName = (name) => commands.find((command) => command.name === name).options;
+  const assign = byName('calderos-asignar');
+  assert.deepEqual(assign[1].choices.map((item) => item.value), ['potis', 'potis2', 'frascos']);
+  assert.deepEqual(byName('calderos-quitar')[1].choices, assign[1].choices);
+  assert.deepEqual(assign.map((option) => option.required), [true, true, false]);
+  assert.equal(byName('calderos-disponibles')[0].required, false);
+});
+
+test('mantiene el reparto previo, avisa a tres personas y quita solo Potis 2 del lunes', async () => {
+  const id = addMember('Dos');
+  setCauldronAssignment(guildId, 'tuesday', 'potis2', 'Dos');
+  setCauldronAssignment('other', 'monday', 'potis2', 'Otro');
+  await run('calderos-asignar', monday('potis2', id));
+  assert.match(edits[0].content, /Potis 1: Uno\n🧪 Potis 2: Dos\n🧴 Frascos: Titular/);
+  assert.deepEqual(edits[0].allowedMentions, { parse: [] });
+  assert.equal((await run('calderos-ver')).content, edits[0].content);
+  const daily = () => buildDailyCauldronReminders(getCauldronAssignments(guildId), getWowLinks(guildId), 'monday');
+  assert.equal(daily().reminders.length, 3);
+  assert.deepEqual(daily().reminders.find(({ link }) => link.user_id === id).types, ['segundo caldero de pociones']);
+  await run('calderos-quitar', monday('potis2'));
+  assert.equal(daily().reminders.length, 2);
+  assert.match(edits[1].content, /Potis: Uno\n🧴 Frascos: Titular/);
+  assert.equal(owner('potis2'), undefined);
+  assert.equal(getCauldronAssignments(guildId).find((item) => item.weekday === 'tuesday').character_name, 'Dos');
+  assert.equal(getCauldronAssignments('other')[0].character_name, 'Otro');
+});
+
+test('filtra por ambos roles, main único y canal accesible, y separa libres de suplentes', async () => {
+  addMember('Zeta');
+  addMember('Ámbar');
+  setCauldronAssignment(guildId, 'tuesday', 'potis2', 'A\u0301MBAR');
+  addMember('Sinprof', [roster]);
+  addMember('Sinrol', [alchemy]);
+  addMember('Sincanal', undefined, null);
+  addMember('Sinpermiso', undefined, 'blocked');
+  addMember('Igual');
+  addMember('Igual', undefined, 'raider', 'zuljin');
+  members.get(addMember('Robot')).user.bot = true;
+  members.set(addMember('Ausente'), Object.assign(new Error('gone'), { code: 10007 }));
+  const free = await run('calderos-disponibles');
+  assert.match(free.content, /Zeta/);
+  assert.doesNotMatch(free.content, /Titular|Uno|Sinprof|Sinrol|Sincanal|Sinpermiso|Igual|Ámbar|Robot|Ausente|parcial/);
+  assert.deepEqual(free.allowedMentions, { parse: [] });
+  const day = await run('calderos-disponibles', { dia: 'monday' });
+  assert.match(day.content, /Zeta[\s\S]*Ámbar.*martes/);
+  assert.doesNotMatch(day.content, /Uno|Titular/);
+  assert.deepEqual(day.components, []);
+  assert.equal(edits.length, 0);
+});
+
+test('el selector sustituye solo al responsable de frascos y retira el menú tras guardar', async () => {
+  addMember('Relevo');
+  setCauldronAssignment(guildId, 'monday', 'potis2', 'Dos');
+  const page = await run('calderos-asignar', monday('frascos'));
+  assert.match(page.content, /Responsable actual · Titular/);
+  assert.equal(edits.length, 0);
+  const done = await run(null, {}, pick(page, 'Relevo'));
+  assert.deepEqual(done.components, []);
+  assert.match(done.content, /Titular → \*\*Relevo/);
+  assert.equal(owner('frascos'), 'Relevo');
+  assert.equal(owner('potis'), 'Uno');
+  assert.equal(owner('potis2'), 'Dos');
+  assert.equal(edits.length, 1);
+  assert.doesNotMatch(edits[0].content, /Titular/);
+});
+
+test('añade Potis 2 desde el menú y conserva la asignación aunque falte el panel', async () => {
+  addMember('Suplente');
+  db.exec('DELETE FROM wow_cauldron_panels');
+  const page = await run('calderos-asignar', monday('potis2'));
+  const selected = pick(page, 'Suplente');
+  const result = await run(null, {}, selected);
+  assert.match(result.content, /Cambio guardado.*calderos-publicar/);
+  assert.equal(owner('potis2'), 'Suplente');
+  assert.doesNotMatch((await run('calderos-disponibles')).content, /Suplente/);
+  assert.equal(edits.length, 0);
+});
+
+test('un selector antiguo no pisa otro cambio ni permite usar un rol retirado', async () => {
+  const id = addMember('Relevo');
+  const select = pick(await run('calderos-asignar', monday('frascos')), 'Relevo');
+  setCauldronAssignment(guildId, 'monday', 'frascos', 'Cambio');
+  assert.match((await run(null, {}, select)).content, /ha cambiado/);
+  const other = pick(await run('calderos-asignar', monday('potis2')), 'Relevo');
+  members.get(id).roles.cache.delete(roster);
+  assert.match((await run(null, {}, other)).content, /requisitos/);
+  members.get(id).roles.cache.add(roster);
+  setCauldronAssignment(guildId, 'wednesday', 'potis', 'Relevo');
+  assert.match((await run(null, {}, other)).content, /ha cambiado/);
+  assert.equal(owner('frascos'), 'Cambio');
+  assert.equal(owner('potis2'), undefined);
+  assert.equal(edits.length, 0);
+});
+
+test('detecta el cambio de día de un suplente con el mismo número de turnos', async () => {
+  addMember('Suplente');
+  setCauldronAssignment(guildId, 'tuesday', 'potis', 'Suplente');
+  const page = await run('calderos-asignar', monday('frascos'));
+  setCauldronAssignment(guildId, 'tuesday', 'potis', 'Otro');
+  setCauldronAssignment(guildId, 'thursday', 'frascos', 'Suplente');
+  assert.match((await run(null, {}, pick(page, 'Suplente'))).content, /ha cambiado/);
+  assert.equal(owner('frascos'), 'Titular');
+  assert.equal(edits.length, 0);
+});
+
+test('bloquea duplicados diarios, vínculos ambiguos y turnos desconocidos', async () => {
+  const id = addMember('Otro');
+  await run('calderos-asignar', monday('potis2', id));
+  assert.match((await run('calderos-asignar', monday('potis', id))).content, /ya lleva/);
+  assert.match((await run('calderos-asignar', monday('frascos', id))).content, /ya lleva/);
+  addMember('Otro', undefined, 'canal', 'zuljin');
+  assert.match((await run('calderos-asignar', { dia: 'tuesday', tipo: 'potis', usuario: id })).content, /único/);
+  assert.match((await run('calderos-quitar', monday('otro'))).content, /Elige/);
+  assert.equal(edits.length, 1);
+});
+
+test('protege consultas, escrituras y selector por servidor, oficial y autor', async () => {
+  addMember('Relevo');
+  const pickData = pick(await run('calderos-asignar', monday('frascos')), 'Relevo');
+  for (const command of ['calderos-disponibles', 'calderos-asignar', 'calderos-quitar', null]) {
+    const overrides = command ? {} : pickData;
+    const rejected = await run(command, monday('frascos'), { ...overrides, member: {} });
+    assert.equal(rejected.flags, MessageFlags.Ephemeral);
+    assert.match(rejected.content, /oficiales/);
+    assert.equal(await run(command, monday('frascos'), { ...overrides, guildId: 'other' }), undefined);
+  }
+  assert.match((await run(null, {}, { ...pickData, user: { id: 'other' } })).content, /propio/);
+  assert.equal(owner('frascos'), 'Titular');
+  assert.equal(edits.length, 0);
+});
+
+test('sin candidatos o con errores de Discord no ofrece opciones falsas', async () => {
+  const empty = await run('calderos-asignar', monday('potis2'));
+  assert.deepEqual(empty.components, []);
+  assert.match(empty.content, /No he encontrado/);
+  members.set(addMember('Fallo'), new Error('red'));
+  assert.match((await run('calderos-disponibles')).content, /Lista parcial/);
+  process.env.WOW_ROSTER_ROLE_ID = '';
+  try {
+    assert.match((await run('calderos-disponibles')).content, /WOW_ROSTER_ROLE_ID/);
+  } finally {
+    process.env.WOW_ROSTER_ROLE_ID = roster;
+  }
+});
+
+test('divide listas largas en menús privados sin perder candidatos', async () => {
+  for (let i = 0; i < 32; i++) addMember(`Main${i}`);
+  const interaction = request('calderos-asignar', monday('potis2'));
+  await dispatch(interaction);
+  assert.equal(interaction.replies[1].flags, MessageFlags.Ephemeral);
+  const values = interaction.replies.flatMap(({ content, components }) => {
+    assert.ok(content.length <= 2000);
+    const menu = components[0].toJSON().components[0];
+    assert.ok(menu.options.length <= 25);
+    return menu.options.map((option) => option.value);
+  });
+  assert.equal(new Set(values).size, 32);
+});

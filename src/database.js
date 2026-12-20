@@ -126,6 +126,11 @@ export function setCauldronAssignment(guildId, weekday, type, characterName) {
     DO UPDATE SET character_name=excluded.character_name`).run(guildId, weekday, type, characterName);
 }
 
+export function removeCauldronAssignment(guildId, weekday, type) {
+  return db.prepare('DELETE FROM wow_cauldron_assignments WHERE guild_id = ? AND weekday = ? AND cauldron_type = ?')
+    .run(guildId, weekday, type).changes;
+}
+
 export function getCauldronPanel(guildId) {
   return db.prepare('SELECT channel_id, message_id FROM wow_cauldron_panels WHERE guild_id = ?').get(guildId) || null;
 }

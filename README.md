@@ -54,7 +54,9 @@ Las tareas se ejecutan dentro del proceso del bot, sin cron. Las zonas IANA resp
 | `/equipo-comprobar usuario enviar` | Comprueba en privado encantamientos, gemas y coincidencia del rol de un usuario (oficiales). Con `enviar:true`, envía el aviso real al canal Raider y menciona al usuario; por defecto no envía. |
 | `/informe-raiders` | Actualiza la tabla de raiders y elige su canal de publicación (oficiales). |
 | `/bis-proponer` | Envía una propuesta BIS a un raider vinculado (oficiales). |
-| `/calderos-asignar` | Asigna una persona al caldero de un día y tipo (oficiales). |
+| `/calderos-asignar dia tipo [usuario]` | Asigna un turno semanal. Si omites el usuario, abre un selector privado de alquimistas (oficiales). |
+| `/calderos-disponibles [dia]` | Consulta los alquimistas del roster sin turno semanal o libres el día elegido (oficiales). |
+| `/calderos-quitar dia tipo` | Retira solo ese turno y actualiza el panel (oficiales). |
 | `/calderos-publicar` | Publica o cambia el canal del panel de calderos (oficiales). |
 | `/calderos-ver` | Muestra en privado el reparto actual de calderos (oficiales). |
 
@@ -143,7 +145,23 @@ El bot guarda las asignaciones semanales en SQLite. Al iniciar por primera vez p
 | Miércoles | Zness | Sacelean |
 | Jueves | Darkmur | TheAngel |
 
- Los oficiales pueden cambiar una asignación con `/calderos-asignar dia tipo usuario`; el miembro seleccionado debe tener un main vinculado y un canal Raider asociado. El mensaje público muestra el nombre de ese main y se genera desde esos mismos datos.
+Cada día de raid admite **Potis 1**, **Potis 2** y **Frascos**. El reparto se repite semanalmente hasta que un oficial lo cambie. La asignación anterior de Potis ocupa el primer puesto. El segundo es opcional y solo aparece en el panel cuando tiene responsable.
+
+| Acción | Comando |
+|---|---|
+| Añadir el segundo caldero de pociones de los lunes | `/calderos-asignar dia:Lunes tipo:Potis 2` y elegir en el menú |
+| Buscar relevo para los frascos sin tocar las pociones | `/calderos-asignar dia:Lunes tipo:Frascos` y elegir en el menú |
+| Volver a un caldero de pociones los lunes | `/calderos-quitar dia:Lunes tipo:Potis 2` |
+| Consultar quién no tiene ningún turno | `/calderos-disponibles` |
+| Incluir a quienes cubren otros días | `/calderos-disponibles dia:Lunes` |
+
+El selector muestra el responsable actual. Aparecen primero los alquimistas sin ninguna asignación y después quienes cubren otros días, con sus días de turno. Se excluye a quienes ya cubren el día elegido. La consulta es privada y no envía menciones. Al elegir un nombre, el bot comprueba de nuevo los roles, el vínculo, el canal y el reparto antes de guardar. Si otro oficial ha cambiado ese turno, hay que abrir el selector de nuevo.
+
+La búsqueda usa los roles de Discord `WOW_ROSTER_ROLE_ID` y `Alchemy` de `WOW_PROFESSION_ROLE_IDS`. Requiere un main de nombre único y un canal Raider donde el bot pueda enviar avisos. Consulta a los miembros vinculados por ID, sin pedir acceso a la lista completa del servidor. La disponibilidad indica que el turno está libre en el reparto de esa persona. Conviene confirmar asistencia y receta con ella.
+
+Si ya sabes quién se encarga, puedes indicar `usuario` para asignarlo directamente sin filtrar por roles. También requiere un main con nombre único y canal Raider asociado. En las nuevas asignaciones, una persona solo puede ocupar un puesto al día. El bot conserva el reparto anterior, incluso si una persona ya llevaba pociones y frascos.
+
+El despliegue registra los comandos actualizados (`npm run register`). No hay migración de SQLite. En `wow_cauldron_assignments` se conservan las claves `potis` y `frascos`. La fila opcional `potis2` identifica el segundo puesto del día. Los lectores externos que no traduzcan esa clave pueden mostrarla tal cual.
 
 Los avisos de calderos se envían al canal Raider a las **22:00 de `WOW_SYNC_TIMEZONE`** (`Europe/Madrid` por defecto), cuando hay asignaciones para ese día. La sincronización automática de roles permanece a las **4:00** por defecto (`WOW_SYNC_HOUR`); esa tarea ya no envía avisos de calderos.
 
@@ -366,12 +384,15 @@ Si aparece un error de escritura de SQLite en Docker, comprueba los permisos de 
 | Archivo | Responsabilidad |
 |---|---|
 | `src/index.js` | Arranque, autorización de oficiales, interacciones, auditoría y programación diaria de roles y calderos. |
-| `src/register-commands.js` | Definición y registro de los 13 comandos del servidor. |
+| `src/register-commands.js` | Definición y registro de los comandos del servidor. |
 | `src/raider-promotion.js` | Detección de Recluta → Raider, mensaje de felicitación y entrega sin duplicados. |
 | `src/wow-sync.js` | Blizzard OAuth, roster, búsqueda de personajes, roles y nombres de canales Raider. |
 | `src/combat-roles.js` | Resolución de roles de combate y correspondencia entre especialización y rol de raid. |
 | `src/database.js` | Esquema, migraciones y persistencia SQLite. |
-| `src/daily-cauldron.js` | Resolución de asignaciones, agrupación de avisos y cálculo del siguiente horario diario. |
+| `src/cauldrons.js` | Días, turnos y resolución del main para los calderos. |
+| `src/cauldron-candidates.js` | Consulta de roles y canales, ordenación y menú de sustituciones. |
+| `src/cauldron-commands.js` | Consulta y modificación de turnos semanales. |
+| `src/daily-cauldron.js` | Agrupación de avisos y cálculo del siguiente horario diario. |
 | `src/cauldron-panel.js` | Presentación y actualización del panel de calderos. |
 | `src/wowaudit.js` | Cliente WoWAudit, validación, recuento de loot y tabla de raiders. |
 | `src/raider-scheduler.js` | Ejecución semanal y reintentos del informe de raiders. |

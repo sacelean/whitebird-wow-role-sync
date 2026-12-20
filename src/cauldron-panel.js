@@ -1,6 +1,4 @@
-const weekdays = [
-  ['monday', 'Lunes'], ['tuesday', 'Martes'], ['wednesday', 'Miércoles'], ['thursday', 'Jueves']
-];
+import { cauldronSlots, raidDays } from './cauldrons.js';
 
 export function renderCauldronSchedule(assignments, alchemyRoleId) {
   if (!/^\d{15,22}$/.test(String(alchemyRoleId || ''))) {
@@ -8,9 +6,11 @@ export function renderCauldronSchedule(assignments, alchemyRoleId) {
   }
   const byDay = new Map(assignments.map((item) => [`${item.weekday}:${item.cauldron_type}`, item.character_name]));
   const lines = ['📦 **REPARTO DE CALDEROS** 📦', `<@&${alchemyRoleId}>`];
-  for (const [key, label] of weekdays) {
+  for (const [key, label] of Object.entries(raidDays)) {
     lines.push('', `🗓️ **${label}**`);
-    lines.push(`🧪 Potis: ${byDay.get(`${key}:potis`) || 'Sin asignar'}`);
+    const second = byDay.get(`${key}:potis2`);
+    lines.push(`🧪 ${second ? cauldronSlots.potis.label : 'Potis'}: ${byDay.get(`${key}:potis`) || 'Sin asignar'}`);
+    if (second) lines.push(`🧪 ${cauldronSlots.potis2.label}: ${second}`);
     lines.push(`🧴 Frascos: ${byDay.get(`${key}:frascos`) || 'Sin asignar'}`);
   }
   lines.push('', '⚠️ Recordad tener los calderos preparados antes de la raid para evitar prisas de última hora. ¡Gracias por colaborar! 💜');
@@ -22,8 +22,8 @@ export async function updateCauldronPanel(guild, { getPanel, getAssignments, set
   if (!panel) return false;
   const channel = await guild.channels.fetch(panel.channel_id).catch(() => null);
   if (!channel?.isTextBased()) return false;
-  const content = renderCauldronSchedule(getAssignments(guild.id), alchemyRoleId);
   let message = await channel.messages.fetch(panel.message_id).catch(() => null);
+  const content = renderCauldronSchedule(getAssignments(guild.id), alchemyRoleId);
   if (message) {
     try {
       await message.edit({ content, allowedMentions: { parse: [] } });

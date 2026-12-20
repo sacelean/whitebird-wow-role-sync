@@ -48,7 +48,6 @@ import {
   trackRecruitAbsence,
   clearRecruitAbsence,
   seedCauldronAssignments,
-  setCauldronAssignment,
   setCauldronPanel
 } from './database.js';
 import {
@@ -60,6 +59,9 @@ import {
   removeRosterCombatRoles,
   synchronizeWowRoles,
 } from './wow-sync.js';
+import { cauldronSlots, findCauldronAssignee, raidDays } from './cauldrons.js';
+import { handleCauldronCommand } from './cauldron-commands.js';
+import { pickerPrefix } from './cauldron-candidates.js';
 import {
   renderCauldronSchedule as renderSchedule,
   updateCauldronPanel as updatePanel
@@ -79,9 +81,6 @@ const officerReportChannelId = (process.env.OFFICER_REPORT_CHANNEL_ID || '').tri
 const releaseNotesChannelId = (process.env.RELEASE_NOTES_CHANNEL_ID || '').trim();
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const wowLinkUpdates = new Map();
-const weekdays = [
-  ['monday', 'Lunes'], ['tuesday', 'Martes'], ['wednesday', 'Miércoles'], ['thursday', 'Jueves']
-];
 
 function isOfficer(interaction) {
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
@@ -511,9 +510,9 @@ async function buildAuditReport(guild) {
     issues.push(`Rango ${rank} sin mapeo: ${characters.length} personajes recibirían Viajante (${characters.slice(0, 5).join(', ')}${characters.length > 5 ? ', …' : ''}).`);
   }
   for (const assignment of getCauldronAssignments(guild.id)) {
-    const matching = links.filter((link) => link.character_name.normalize('NFC').toLocaleLowerCase('es-ES') === assignment.character_name.normalize('NFC').toLocaleLowerCase('es-ES'));
-    if (matching.length !== 1 || !matching[0].raider_channel_id) {
-      issues.push(`Caldero ${assignment.cauldron_type} del día ${assignment.weekday}: ${assignment.character_name} no tiene un vínculo único con canal Raider.`);
+    if (!findCauldronAssignee(links, assignment.character_name)) {
+      const slot = cauldronSlots[assignment.cauldron_type]?.label || assignment.cauldron_type;
+      issues.push(`${raidDays[assignment.weekday] || assignment.weekday} · ${slot} · ${assignment.character_name} no tiene un vínculo único con canal Raider.`);
     }
   }
   const panel = getCauldronPanel(guild.id);
@@ -665,6 +664,12 @@ client.once(Events.ClientReady, (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    if ((interaction.isStringSelectMenu() && interaction.customId.startsWith(pickerPrefix)) ||
+        (interaction.isChatInputCommand() && ['calderos-asignar', 'calderos-disponibles', 'calderos-quitar'].includes(interaction.commandName))) {
+      if (interaction.guildId !== guildId) return;
+      if (!isOfficer(interaction)) return interaction.reply(unauthorizedReply());
+      return await handleCauldronCommand(interaction, { getConfig: getWowConfig, updatePanel: updateCauldronPanel });
+    }
     if (interaction.isStringSelectMenu() && interaction.customId === 'wow-raiders-sort') {
       if (interaction.guildId !== guildId) return;
       if (!isOfficer(interaction)) return interaction.reply(unauthorizedReply());
@@ -883,31 +888,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    if (interaction.commandName === 'calderos-asignar') {
-      if (!isOfficer(interaction)) return interaction.reply(unauthorizedReply());
-      const weekday = interaction.options.getString('dia', true);
-      const type = interaction.options.getString('tipo', true);
-      const user = interaction.options.getUser('usuario', true);
-      const link = getWowLinks(guildId).find((item) => item.user_id === user.id && item.raider_channel_id);
-      if (!link) {
-        return interaction.reply({
-          content: `No encuentro una vinculación con canal Raider para ${user}. Comprueba que tenga su main vinculado y su canal asociado.`,
-          flags: MessageFlags.Ephemeral
-        });
-      }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      setCauldronAssignment(guildId, weekday, type, link.character_name);
-      let panelUpdated = false;
-      try { panelUpdated = await updateCauldronPanel(interaction.guild); } catch (error) {
-        console.error('No se pudo actualizar el reparto público de calderos:', error.message);
-      }
-      const dayName = weekdays.find(([key]) => key === weekday)?.[1] || weekday;
-      const typeName = type === 'potis' ? 'potis' : 'frascos';
-      return interaction.editReply({
-        content: `Asignación guardada: **${dayName}**, caldero de **${typeName}** → **${link.character_name}**.${panelUpdated ? ' El mensaje del canal ya está actualizado.' : ' No hay panel configurado; un oficial debe ejecutar `/calderos-publicar` en el canal de crafteos.'}`,
-      });
-    }
-
     if (interaction.commandName === 'calderos-publicar') {
       if (!isOfficer(interaction)) return interaction.reply(unauthorizedReply());
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -919,7 +899,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
       const message = await channel.send({ content: renderCauldronSchedule(guildId), allowedMentions: { parse: [] } });
       setCauldronPanel(guildId, channel.id, message.id);
-      return interaction.editReply(`He publicado el mensaje de reparto en ${channel}. Los cambios hechos con `/calderos-asignar` actualizarán ese mensaje. Como el mensaje anterior lo escribió una persona, Discord no permite que el bot lo edite; podéis borrarlo manualmente.`);
+      return interaction.editReply(`He publicado el reparto en ${channel}. Los cambios de turno actualizarán ese mensaje.`);
     }
 
     if (interaction.commandName === 'calderos-ver') {
