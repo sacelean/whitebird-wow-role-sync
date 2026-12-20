@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 import { getCauldronAssignments, getWowLink, getWowLinks, removeCauldronAssignment, setCauldronAssignment } from './database.js';
-import { cauldronSlots, dutiesFor, findCauldronAssignee, raidDays } from './cauldrons.js';
-import { candidatePages, canCoverCauldron, checkCandidateRoles, dutyDays, findCandidates } from './cauldron-candidates.js';
+import { cauldronSlots, coversSlot, dutiesFor, findCauldronAssignee, raidDays, weeklyCauldronLimit } from './cauldrons.js';
+import { candidatePages, canCoverCauldron, checkCandidateRoles, dutyKey, findCandidates } from './cauldron-candidates.js';
 
 const privateReply = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
 const stale = 'El reparto o la vinculación ha cambiado. Vuelve a abrir `/calderos-asignar` para ver las opciones actuales.';
@@ -15,7 +15,7 @@ async function showCandidates(interaction, config, weekday, type) {
   const error = await checkCandidateRoles(guild, config);
   if (error) return interaction.editReply(error);
   const assignments = getCauldronAssignments(guild.id);
-  const result = await findCandidates(guild, config, getWowLinks(guild.id), assignments, weekday);
+  const result = await findCandidates(guild, config, getWowLinks(guild.id), assignments, weekday, type);
   const pages = candidatePages(result, {
     weekday, type, current: currentOwner(assignments, weekday, type), officerId: interaction.user.id
   });
@@ -90,11 +90,13 @@ export async function handleCauldronCommand(interaction, { getConfig, updatePane
     }
     const duties = dutiesFor(assignments, link);
     if (choosing && ((current || '') !== previous || link.character_name !== expectedName ||
-      link.raider_channel_id !== checkedLink.raider_channel_id || dutyDays(duties) !== expectedDuties)) return reply(stale);
-    const conflict = duties.find((item) => item.weekday === weekday && item.cauldron_type !== type);
-    if (conflict) return reply(`**${link.character_name}** ya lleva **${cauldronSlots[conflict.cauldron_type].label}** ese día. Elige a otra persona.`);
+      link.raider_channel_id !== checkedLink.raider_channel_id || dutyKey(duties) !== expectedDuties)) return reply(stale);
+    if (coversSlot(duties, weekday, type)) return reply(`${label} ya está asignado a **${link.character_name}**.`);
+    if (duties.length >= weeklyCauldronLimit) {
+      return reply(`**${link.character_name}** ya ha alcanzado el máximo de ${weeklyCauldronLimit} calderos semanales. Elige a otra persona o libera uno de sus turnos.`);
+    }
     setCauldronAssignment(guild.id, weekday, type, link.character_name);
-    result = `${label} · ${current && current !== link.character_name ? current + ' → ' : ''}**${link.character_name}**.`;
+    result = `${label} · ${current ? current + ' → ' : ''}**${link.character_name}**. Turnos semanales · ${duties.length + 1}/${weeklyCauldronLimit}.`;
   }
 
   let updated = false;

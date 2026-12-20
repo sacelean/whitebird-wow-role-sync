@@ -2,6 +2,8 @@ export const raidDays = {
   monday: 'Lunes', tuesday: 'Martes', wednesday: 'Miércoles', thursday: 'Jueves'
 };
 
+export const weeklyCauldronLimit = 2;
+
 // Keep the original SQLite keys for existing schedules and read-only consumers.
 export const cauldronSlots = {
   potis: { label: 'Potis 1', reminder: 'caldero de pociones' },
@@ -20,4 +22,8 @@ export function findCauldronAssignee(links, characterName) {
 export function dutiesFor(assignments, link) {
   const name = characterKey(link.character_name);
   return assignments.filter((item) => characterKey(item.character_name) === name);
+}
+
+export function coversSlot(duties, weekday, type) {
+  return duties.some((item) => item.weekday === weekday && item.cauldron_type === type);
 }

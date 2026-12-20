@@ -68,6 +68,7 @@ import {
 } from './cauldron-panel.js';
 import {
   buildDailyCauldronReminders,
+  formatCauldronReminder,
   getGuildWeekday,
   nextDailyRun
 } from './daily-cauldron.js';
@@ -570,10 +571,9 @@ async function sendDailyCauldronReminders(guild, timeZone) {
       skipped += 1;
       continue;
     }
-    const duty = types.join(' y ');
     try {
       await channel.send({
-        content: `<@${link.user_id}> Hoy te toca llevar el ${duty}. Recuerda tenerlo preparado antes de la raid.`,
+        content: `<@${link.user_id}> ${formatCauldronReminder(types)}`,
         allowedMentions: { users: [link.user_id] }
       });
       sent += 1;
