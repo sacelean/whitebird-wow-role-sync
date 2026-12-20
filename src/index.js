@@ -547,8 +547,9 @@ function renderCauldronSchedule(guildId) {
   return renderSchedule(getCauldronAssignments(guildId), getAlchemyRoleId());
 }
 
-async function updateCauldronPanel(guild) {
+async function updateCauldronPanel(guild, { refreshOnly = false } = {}) {
   return updatePanel(guild, {
+    refreshOnly,
     getPanel: getCauldronPanel,
     getAssignments: getCauldronAssignments,
     setPanel: setCauldronPanel,
@@ -653,6 +654,11 @@ client.once(Events.ClientReady, (readyClient) => {
     { weekday: 'thursday', type: 'potis', characterName: 'Darkmur' },
     { weekday: 'thursday', type: 'frascos', characterName: 'TheAngel' }
   ]);
+  const guild = readyClient.guilds.cache.get(guildId);
+  if (guild && getCauldronPanel(guildId) && getCauldronAssignments(guildId).some((item) => item.cauldron_type === 'potis2')) {
+    void updateCauldronPanel(guild, { refreshOnly: true })
+      .catch((error) => console.error('No se pudo actualizar el panel de calderos al arrancar:', error.message));
+  }
   const hour = Number.parseInt(process.env.WOW_SYNC_HOUR || '4', 10);
   const timeZone = process.env.WOW_SYNC_TIMEZONE || 'Europe/Madrid';
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('WOW_SYNC_HOUR debe ser un número entre 0 y 23.');

@@ -147,6 +147,8 @@ El bot guarda las asignaciones semanales en SQLite. Al iniciar por primera vez p
 
 Cada día de raid admite **Potis 1**, **Potis 2** y **Frascos**. El reparto se repite semanalmente hasta que un oficial lo cambie. La asignación anterior de Potis ocupa el primer puesto. El segundo es opcional. Tanto el panel público como `/calderos-ver` muestran solo los calderos con responsable y ocultan los días vacíos. Si retiras el último turno de la semana, el mensaje indica que todavía no hay calderos asignados.
 
+**Potis 2 se pone a mitad del combate, cuando se agoten las pociones del caldero principal.** Se prepara antes de la raid. El reparto muestra esta indicación una sola vez mientras haya algún turno de Potis 2. Al arrancar, el bot actualiza el panel existente si hace falta, sin crear un mensaje nuevo. El aviso de las 22:00 incluye la indicación solo para quien lleve Potis 2 ese día, incluso si también lleva otro caldero. El bot no detecta el consumo en el juego ni envía un segundo aviso en combate.
+
 | Acción | Comando |
 |---|---|
 | Añadir el segundo caldero de pociones de los lunes | `/calderos-asignar dia:Lunes tipo:Potis 2` y elegir en el menú |

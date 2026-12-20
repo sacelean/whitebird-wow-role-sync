@@ -297,6 +297,33 @@ test('panel muestra una mención de rol real y las asignaciones del día', () =>
   assert.throws(() => renderCauldronSchedule([], 'Alquimista'), /WOW_PROFESSION_ROLE_IDS/);
 });
 
+test('al arrancar actualiza el panel anterior sin repetir ediciones ni publicar un mensaje nuevo', async () => {
+  const edits = [];
+  let message = { content: 'Panel anterior', edit: async (data) => edits.push(data) };
+  const channel = {
+    isTextBased: () => true,
+    messages: { fetch: async () => message },
+    send: () => assert.fail('El refresco no debe publicar mensajes')
+  };
+  const guild = { id: 'g1', channels: { fetch: async () => channel } };
+  const refresh = () => updateCauldronPanel(guild, {
+    refreshOnly: true,
+    getPanel: () => ({ channel_id: 'channel-1', message_id: 'panel' }),
+    getAssignments: () => [{ weekday: 'monday', cauldron_type: 'potis2', character_name: 'Dos' }],
+    alchemyRoleId: roleIds.alchemy
+  });
+  assert.equal(await refresh(), true);
+  assert.match(edits[0].content, /Potis 2.*mitad del combate/);
+  assert.deepEqual(edits[0].allowedMentions, { parse: [] });
+  message.content = edits[0].content;
+  assert.equal(await refresh(), true);
+  assert.equal(edits.length, 1);
+  message = { edit: async () => { throw Object.assign(new Error('Unknown Message'), { code: 10008 }); } };
+  assert.equal(await refresh(), false);
+  message = null;
+  assert.equal(await refresh(), false);
+});
+
 test('si Discord devuelve un mensaje borrado desde caché, publica otro y guarda su ID', async () => {
   let savedPanel;
   let sentContent;

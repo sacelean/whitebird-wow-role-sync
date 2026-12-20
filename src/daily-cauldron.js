@@ -27,7 +27,8 @@ export function formatCauldronReminder(types) {
   const duties = other.map((type) => `el ${type}`);
   if (bothPotions) duties.unshift('los dos calderos de pociones');
   const reminder = types.length > 1 ? 'tenerlos preparados' : 'tenerlo preparado';
-  return `Hoy te toca llevar ${duties.join(' y ')}. Recuerda ${reminder} antes de la raid.`;
+  const message = `Hoy te toca llevar ${duties.join(' y ')}. Recuerda ${reminder} antes de la raid.`;
+  return types.includes(cauldronSlots.potis2.reminder) ? `${message}\n${cauldronSlots.potis2.timing}` : message;
 }
 
 export function nextDailyRun(hour, timeZone, now = Date.now()) {
