@@ -7,7 +7,11 @@ export const weeklyCauldronLimit = 2;
 // Keep the original SQLite keys for existing schedules and read-only consumers.
 export const cauldronSlots = {
   potis: { label: 'Potis 1', reminder: 'caldero de pociones' },
-  potis2: { label: 'Potis 2', reminder: 'segundo caldero de pociones' },
+  potis2: {
+    label: 'Potis 2',
+    reminder: 'segundo caldero de pociones',
+    timing: '⏳ **Potis 2** se pone a mitad del combate, cuando se agoten las pociones del caldero principal.'
+  },
   frascos: { label: 'Frascos', reminder: 'caldero de frascos' }
 };
 

@@ -141,6 +141,31 @@ test('mantiene el reparto previo, avisa a tres personas y quita solo Potis 2 del
   assert.equal(getCauldronAssignments('other')[0].character_name, 'Otro');
 });
 
+test('el reparto explica cuándo poner Potis 2 una sola vez mientras haya algún turno', async () => {
+  const id = addMember('Dos');
+  const tuesday = { dia: 'tuesday', tipo: 'potis2', usuario: id };
+  await run('calderos-asignar', monday('potis2', id));
+  await run('calderos-asignar', tuesday);
+  const timing = /a mitad del combate, cuando se agoten las pociones del caldero principal/g;
+  assert.equal(edits[1].content.match(timing).length, 1);
+  assert.equal((await run('calderos-ver')).content, edits[1].content);
+  await run('calderos-quitar', monday('potis2'));
+  assert.match(edits[2].content, timing);
+  await run('calderos-quitar', tuesday);
+  assert.doesNotMatch(edits[3].content, /Potis 2|mitad del combate/);
+});
+
+test('solo quien lleva Potis 2 recibe la indicación en su aviso del día', async () => {
+  const id = addMember('Dos');
+  await run('calderos-asignar', monday('potis2', id));
+  setCauldronAssignment(guildId, 'tuesday', 'potis', 'Dos');
+  const daily = (day) => buildDailyCauldronReminders(getCauldronAssignments(guildId), getWowLinks(guildId), day).reminders;
+  const messages = daily('monday').filter(({ types }) => formatCauldronReminder(types).includes('mitad del combate'));
+  assert.deepEqual(messages.map(({ link }) => link.user_id), [id]);
+  assert.match(formatCauldronReminder(messages[0].types), /antes de la raid\.[\s\S]*cuando se agoten las pociones del caldero principal/);
+  assert.doesNotMatch(formatCauldronReminder(daily('tuesday')[0].types), /mitad del combate/);
+});
+
 test('el mensaje público y la vista privada solo muestran los puestos y días con responsable', async () => {
   const checkPanel = async (rows) => {
     const content = edits.at(-1).content;
@@ -306,6 +331,7 @@ test('permite las dos potis el mismo día, agrupa el aviso y rechaza el tercero'
   const mine = reminders.filter(({ link }) => link.user_id === id);
   assert.equal(mine.length, 1);
   assert.match(formatCauldronReminder(mine[0].types), /los dos calderos de pociones.*tenerlos preparados/);
+  assert.equal(formatCauldronReminder(mine[0].types).match(/mitad del combate/g).length, 1);
   assert.doesNotMatch((await run('calderos-disponibles')).content, /Otro/);
   assert.equal(edits.length, 2);
 });
@@ -321,6 +347,7 @@ test('ofrece a quien ya lleva frascos para Potis 2 y no lo ofrece para su propio
   assert.equal(reminders.length, 2);
   const combined = reminders.find(({ link }) => link.character_name === 'Titular');
   assert.match(formatCauldronReminder(combined.types), /el caldero de frascos y el segundo caldero de pociones.*tenerlos preparados/);
+  assert.match(formatCauldronReminder(combined.types), /Potis 2.*mitad del combate/);
   const single = reminders.find(({ link }) => link.character_name === 'Uno');
   assert.match(formatCauldronReminder(single.types), /el caldero de pociones.*tenerlo preparado/);
   assert.doesNotMatch((await run('calderos-disponibles', { dia: 'monday' })).content, /Titular/);

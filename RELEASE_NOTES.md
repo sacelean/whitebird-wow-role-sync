@@ -1,5 +1,10 @@
 # Release notes — Whitebird WoW Role Sync
 
+## 2026-12-22 · Avisos de calderos solo los días de raid
+
+- A las 22:00 el bot comprueba el calendario de WoWAudit. Si ese día no hay raid o se ha cancelado, se mantienen los turnos semanales y se omiten los recordatorios.
+- Si te toca **Potis 2**, llévalo preparado y ponlo a mitad del combate, cuando se agoten las pociones del caldero principal. Verás esta indicación en el reparto y en tu aviso.
+
 ## 2026-12-20 · Hasta dos calderos por semana
 
 - Cada alquimista puede cubrir hasta dos calderos por semana, incluso el mismo día. Si llevas las dos potis o combinas potis y frascos en una misma raid, recibirás un único aviso con los dos encargos. Se mantienen los turnos actuales.
