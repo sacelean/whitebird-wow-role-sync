@@ -31,6 +31,34 @@ export function formatCauldronReminder(types) {
   return types.includes(cauldronSlots.potis2.reminder) ? `${message}\n${cauldronSlots.potis2.timing}` : message;
 }
 
+export async function sendDailyCauldronReminders(guild, assignments, links, weekday) {
+  const { reminders, unmatched } = buildDailyCauldronReminders(assignments, links, weekday);
+  let sent = 0;
+  let skipped = unmatched.length;
+  for (const characterName of unmatched) {
+    console.warn(`Aviso de caldero omitido: ${characterName} no tiene un vínculo único con canal Raider.`);
+  }
+  for (const { link, types } of reminders) {
+    const channel = await guild.channels.fetch(link.raider_channel_id).catch(() => null);
+    if (!channel?.isTextBased()) {
+      console.warn(`Aviso de caldero omitido para ${link.character_name}: no se encontró su canal Raider.`);
+      skipped += 1;
+      continue;
+    }
+    try {
+      await channel.send({
+        content: `<@${link.user_id}> ${formatCauldronReminder(types)}`,
+        allowedMentions: { users: [link.user_id] }
+      });
+      sent += 1;
+    } catch (error) {
+      console.warn(`Aviso de caldero no enviado a ${link.character_name}: ${error.message}`);
+      skipped += 1;
+    }
+  }
+  return { sent, skipped };
+}
+
 export function nextDailyRun(hour, timeZone, now = Date.now()) {
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone,

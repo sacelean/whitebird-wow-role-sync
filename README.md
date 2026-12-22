@@ -34,7 +34,7 @@ Funciona para un único servidor de Discord (`DISCORD_GUILD_ID`) y guarda su est
 | Tarea | Horario | Configuración |
 |---|---|---|
 | Sincronización de roles y canales; informe a oficiales | Todos los días, 04:00 por defecto | `WOW_SYNC_HOUR` y `WOW_SYNC_TIMEZONE` |
-| Avisos de calderos del día | 22:00; solo se envían si hay asignaciones ese día | Usa `WOW_SYNC_TIMEZONE` (por defecto `Europe/Madrid`); la hora está fijada en el código |
+| Avisos de calderos del día | 22:00, solo con raid activa en WoWAudit y turnos asignados | Requiere `WOWAUDIT_API_KEY` y usa `WOW_SYNC_TIMEZONE` (por defecto `Europe/Madrid`) |
 | Avisos de encantamientos y gemas | Todos los días, 22:00 | `Europe/Madrid`, fijo en el código; requiere clave y equipo de WoWAudit |
 | Informe de raiders (incluye loot) | Miércoles, 20:00 | `Europe/Madrid`, fijo en el código; requiere clave y destino guardado |
 
@@ -169,7 +169,9 @@ Si ya sabes quién se encarga, puedes indicar `usuario` para asignarlo directame
 
 El despliegue registra los comandos actualizados (`npm run register`). No hay migración de SQLite. En `wow_cauldron_assignments` se conservan las claves `potis` y `frascos`. La fila opcional `potis2` identifica el segundo puesto del día. Los lectores externos que no traduzcan esa clave pueden mostrarla tal cual.
 
-Los avisos de calderos se envían al canal Raider a las **22:00 de `WOW_SYNC_TIMEZONE`** (`Europe/Madrid` por defecto), cuando hay asignaciones para ese día. La sincronización automática de roles permanece a las **4:00** por defecto (`WOW_SYNC_HOUR`); esa tarea ya no envía avisos de calderos.
+A las **22:00 de `WOW_SYNC_TIMEZONE`** (`Europe/Madrid` por defecto), el bot consulta `GET /v1/raids` de WoWAudit. Solo avisa a los responsables del día si hay al menos una raid **Planned** o **Locked** en esa fecha local, incluidas las opcionales. Si un lunes festivo no hay evento o se han cancelado todos, se omiten los avisos y se conserva el reparto para el siguiente lunes.
+
+La consulta requiere `WOWAUDIT_API_KEY`. Si falta la clave o el bot no puede verificar el calendario, registra el motivo y omite los avisos. Los calderos funcionan sin `OFFICER_REPORT_CHANNEL_ID` ni `WOWAUDIT_TEAM_ID`. El número de confirmados y la inscripción individual no afectan al reparto. Aunque haya varias raids ese día, cada responsable recibe un solo mensaje.
 
 El encabezado muestra la mención del rol de Alquimista configurado como `Alchemy` en `WOW_PROFESSION_ROLE_IDS`, sin enviar una notificación masiva. El bot solo referencia ese rol existente; no crea ni modifica roles.
 
@@ -288,9 +290,9 @@ Mantén `data/` y `.env` en el servidor y fuera de Git. Este proyecto puede desp
 
 Con `WOWAUDIT_API_KEY` y `OFFICER_REPORT_CHANNEL_ID` configurados, el bot consulta los eventos de hoy y publica una alerta por cada evento con **menos de 20 confirmados**. Se ejecuta una vez al día junto a los calderos: a las **22:00** de `WOW_SYNC_TIMEZONE` (por defecto `Europe/Madrid`). No necesita canal de loot ni comandos nuevos. Requiere reiniciar/reconstruir el bot tras actualizar el código.
 
-Se utiliza `present_size` de `GET /v1/raids`, no el total del roster ni los seleccionados para bosses. La fecha es la del evento en WoWAudit, comparada con el día local de la zona configurada. Incluye eventos Planned y Locked, también opcionales; excluye cancelados. Con 20 o más o sin evento no envía nada. La alerta indica evento, hora, confirmados y cuántos faltan para 20, sin menciones. No agrupa personajes alternativos en personas.
+El bot comparte la consulta de `GET /v1/raids` con los avisos de calderos. Usa `present_size` para contar confirmados en cada evento activo del día, incluidas las raids opcionales. Con 20 o más confirmados se omite la alerta de oficiales y se mantienen los avisos de calderos. La alerta indica evento, hora, confirmados y cuántos faltan para 20, sin menciones. No agrupa personajes alternativos en personas.
 
-Los fallos de API o respuestas incompatibles se registran en los logs y no se interpretan como cero confirmados; tampoco interrumpen la sincronización ni los calderos. No se repite la comprobación durante el día ni se recupera una ejecución si el bot estaba apagado a esa hora, siguiendo el programador diario existente.
+Si falla el calendario, se omiten ambos avisos y se registra el error. Si ya se ha verificado la raid, un fallo en los datos de asistencia o en el canal de oficiales solo afecta a la alerta de confirmados. La sincronización de roles es independiente. El bot realiza una comprobación diaria y no recupera una ejecución si estaba apagado a esa hora.
 
 ## Informe de raiders de WoWAudit
 
@@ -398,7 +400,8 @@ Si aparece un error de escritura de SQLite en Docker, comprueba los permisos de 
 | `src/cauldrons.js` | Días, turnos y resolución del main para los calderos. |
 | `src/cauldron-candidates.js` | Consulta de roles y canales, ordenación y menú de sustituciones. |
 | `src/cauldron-commands.js` | Consulta y modificación de turnos semanales. |
-| `src/daily-cauldron.js` | Agrupación de avisos y cálculo del siguiente horario diario. |
+| `src/daily-cauldron.js` | Agrupación y envío de avisos a raiders y cálculo del siguiente horario diario. |
+| `src/raid-alerts.js` | Comprobación del calendario de WoWAudit para los avisos de calderos y las alertas de oficiales. |
 | `src/cauldron-panel.js` | Presentación y actualización del panel de calderos. |
 | `src/wowaudit.js` | Cliente WoWAudit, validación, recuento de loot y tabla de raiders. |
 | `src/raider-scheduler.js` | Ejecución semanal y reintentos del informe de raiders. |

@@ -66,12 +66,7 @@ import {
   renderCauldronSchedule as renderSchedule,
   updateCauldronPanel as updatePanel
 } from './cauldron-panel.js';
-import {
-  buildDailyCauldronReminders,
-  formatCauldronReminder,
-  getGuildWeekday,
-  nextDailyRun
-} from './daily-cauldron.js';
+import { nextDailyRun } from './daily-cauldron.js';
 
 const token = process.env.DISCORD_TOKEN;
 const guildId = process.env.DISCORD_GUILD_ID;
@@ -557,35 +552,6 @@ async function updateCauldronPanel(guild, { refreshOnly = false } = {}) {
   });
 }
 
-async function sendDailyCauldronReminders(guild, timeZone) {
-  const today = getGuildWeekday(timeZone);
-  const { reminders, unmatched } = buildDailyCauldronReminders(getCauldronAssignments(guild.id), getWowLinks(guild.id), today);
-  let sent = 0;
-  let skipped = unmatched.length;
-  for (const characterName of unmatched) {
-    console.warn(`Aviso de caldero omitido: ${characterName} no tiene un vínculo único con canal Raider.`);
-  }
-  for (const { link, types } of reminders) {
-    const channel = await guild.channels.fetch(link.raider_channel_id).catch(() => null);
-    if (!channel?.isTextBased()) {
-      console.warn(`Aviso de caldero omitido para ${link.character_name}: no se encontró su canal Raider.`);
-      skipped += 1;
-      continue;
-    }
-    try {
-      await channel.send({
-        content: `<@${link.user_id}> ${formatCauldronReminder(types)}`,
-        allowedMentions: { users: [link.user_id] }
-      });
-      sent += 1;
-    } catch (error) {
-      console.warn(`Aviso de caldero no enviado a ${link.character_name}: ${error.message}`);
-      skipped += 1;
-    }
-  }
-  return { weekday: today, sent, skipped };
-}
-
 async function sendOfficerDailyReport(guild, { syncReport, syncError }) {
   if (!officerReportChannelId) return;
   const channel = await guild.channels.fetch(officerReportChannelId).catch(() => null);
@@ -596,23 +562,20 @@ async function sendOfficerDailyReport(guild, { syncReport, syncError }) {
   await channel.send({ content: lines.join('\n').slice(0, 1950), allowedMentions: { parse: [] } });
 }
 
-function scheduleDailyCauldronReminders(readyClient, timeZone) {
+function scheduleDailyRaidNotifications(readyClient, timeZone) {
   const nextRun = nextDailyRun(22, timeZone);
   console.log(`Próximos avisos de calderos: ${new Date(nextRun).toLocaleString('es-ES', { timeZone })} (${timeZone}).`);
   setTimeout(async () => {
     try {
       const guild = await readyClient.guilds.fetch(guildId);
-      try {
-        await sendDailyRaidAlerts(guild, {
-          apiKey: process.env.WOWAUDIT_API_KEY, channelId: officerReportChannelId, timeZone
-        });
-      } catch (error) { console.error('Falló la alerta diaria de confirmados WoWAudit:', error.message); }
-      const report = await sendDailyCauldronReminders(guild, timeZone);
-      console.log(`Avisos de calderos ${report.weekday}: ${report.sent} enviados · ${report.skipped} omitidos.`);
+      await sendDailyRaidAlerts(guild, {
+        apiKey: process.env.WOWAUDIT_API_KEY, channelId: officerReportChannelId, timeZone,
+        getAssignments: getCauldronAssignments, getLinks: getWowLinks
+      });
     } catch (error) {
-      console.error('Falló el envío de avisos de calderos:', error.message);
+      console.error('Falló la comprobación diaria de raids y calderos:', error.message);
     } finally {
-      scheduleDailyCauldronReminders(readyClient, timeZone);
+      scheduleDailyRaidNotifications(readyClient, timeZone);
     }
   }, Math.max(0, nextRun - Date.now())).unref();
 }
@@ -663,7 +626,7 @@ client.once(Events.ClientReady, (readyClient) => {
   const timeZone = process.env.WOW_SYNC_TIMEZONE || 'Europe/Madrid';
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('WOW_SYNC_HOUR debe ser un número entre 0 y 23.');
   scheduleDailySync(readyClient, hour, timeZone);
-  scheduleDailyCauldronReminders(readyClient, timeZone);
+  scheduleDailyRaidNotifications(readyClient, timeZone);
   startRaiderScheduler(readyClient, guildId);
   startGearReminderScheduler(readyClient, guildId, getWowLinks);
 });
